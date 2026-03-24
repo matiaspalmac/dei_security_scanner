@@ -3,7 +3,27 @@ Alerts = {}
 local LOG_LEVELS = { DEBUG = 1, INFO = 2, WARN = 3, ERROR = 4 }
 local currentLogLevel = LOG_LEVELS[Config.LogLevel] or LOG_LEVELS.INFO
 local alertCooldowns = {}
+local alertCooldownCleanupTimer = 0
 local logBuffer = {}
+
+-------------------------------------------------------------------------------
+-- Periodic cleanup to prevent memory leak in alertCooldowns
+-------------------------------------------------------------------------------
+local function cleanupCooldowns()
+    local now = os.time()
+    if now - alertCooldownCleanupTimer < 60 then return end
+    alertCooldownCleanupTimer = now
+
+    local expired = {}
+    for key, timestamp in pairs(alertCooldowns) do
+        if now - timestamp > Config.Webhook.alertCooldown * 2 then
+            expired[#expired + 1] = key
+        end
+    end
+    for _, key in ipairs(expired) do
+        alertCooldowns[key] = nil
+    end
+end
 
 local RESOURCE_NAME = GetCurrentResourceName()
 local PREFIX = '^3[DEI-SECURITY]^0'
@@ -96,6 +116,8 @@ end
 -- Threat alert (console + Discord)
 -------------------------------------------------------------------------------
 function Alerts.Threat(severity, resource, file, description, details)
+    cleanupCooldowns()
+
     local alertKey = ('%s:%s:%s'):format(resource, file or '', description)
     local now = os.time()
 

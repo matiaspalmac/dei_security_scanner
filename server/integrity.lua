@@ -211,6 +211,17 @@ end
 -------------------------------------------------------------------------------
 -- Get current snapshot stats
 -------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
+-- Cleanup data for a stopped resource (prevent memory leak)
+-------------------------------------------------------------------------------
+function Integrity.CleanupResource(resName)
+    fileHashes[resName] = nil
+    fileSnapshots[resName] = nil
+end
+
+-------------------------------------------------------------------------------
+-- Get current snapshot stats
+-------------------------------------------------------------------------------
 function Integrity.GetStats()
     local resourceCount = 0
     local fileCount = 0

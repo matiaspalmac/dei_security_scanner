@@ -160,10 +160,49 @@ Config.MalwarePatterns = {
         severity = 'CRITICAL',
     },
 
+    -- Token grabbers
+    {
+        pattern = 'GetPlayerToken%s*%(.*PerformHttpRequest',
+        description = 'GetPlayerToken + PerformHttpRequest — hardware token exfiltration',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'txData/admins%.json',
+        description = 'txData/admins.json access — txAdmin credential theft attempt',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'txData',
+        description = 'txData directory reference — possible txAdmin data access',
+        severity = 'HIGH',
+    },
+
     -- File manipulation
     {
         pattern = 'SaveResourceFile%s*%(.*%.lua',
         description = 'SaveResourceFile writing .lua file — potential code injection',
+        severity = 'CRITICAL',
+    },
+
+    -- Supply chain indicators
+    {
+        pattern = 'sessionmanager',
+        description = 'Reference to sessionmanager resource — supply chain attack indicator',
+        severity = 'HIGH',
+    },
+    {
+        pattern = '%[system%]',
+        description = 'Reference to [system] directory — possible system resource tampering',
+        severity = 'HIGH',
+    },
+    {
+        pattern = '%[builders%]',
+        description = 'Reference to [builders] directory — possible JS injection',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'host_lock%.lua',
+        description = 'Reference to host_lock.lua — known Cipher Panel injection target',
         severity = 'CRITICAL',
     },
 
@@ -214,6 +253,23 @@ Config.MalwarePatterns = {
         severity = 'HIGH',
     },
 
+    -- Base64 / XOR obfuscation
+    {
+        pattern = 'gsub.*[A-Za-z0-9+/].*load',
+        description = 'Possible base64 decode + load — obfuscated code execution',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'bit32%.bxor.*string%.char',
+        description = 'XOR decryption pattern — Blum Panel style obfuscation',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'bxor.*string%.byte',
+        description = 'XOR decryption with string.byte — obfuscated payload',
+        severity = 'CRITICAL',
+    },
+
     -- MEDIUM severity patterns
     {
         pattern = 'LoadResourceFile%s*%(',
@@ -223,6 +279,11 @@ Config.MalwarePatterns = {
     {
         pattern = 'GetNumResources%s*%(',
         description = 'GetNumResources — resource enumeration (check context)',
+        severity = 'MEDIUM',
+    },
+    {
+        pattern = 'GetPlayerToken%s*%(',
+        description = 'GetPlayerToken — hardware token access (verify legitimate use)',
         severity = 'MEDIUM',
     },
 }

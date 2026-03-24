@@ -170,10 +170,11 @@ AddEventHandler('onResourceStart', function(resName)
     Integrity.SnapshotResource(resName)
 end)
 
--- Resource stopped — clean up
+-- Resource stopped — clean up integrity data to prevent memory leak
 AddEventHandler('onResourceStop', function(resName)
     if resName == RESOURCE_NAME then return end
-    Alerts.Debug(('Resource stopped: %s'):format(resName))
+    Integrity.CleanupResource(resName)
+    Alerts.Debug(('Resource stopped: %s (integrity data cleaned)'):format(resName))
 end)
 
 -- Detect resource list refresh (someone ran `refresh` command)
