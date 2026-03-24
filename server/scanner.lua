@@ -1,0 +1,420 @@
+Scanner = {}
+
+local RESOURCE_NAME = GetCurrentResourceName()
+
+-------------------------------------------------------------------------------
+-- Shannon entropy calculation
+-------------------------------------------------------------------------------
+local log2 = math.log(2)
+
+local function shannonEntropy(str)
+    if not str or #str == 0 then return 0 end
+
+    local freq = {}
+    local len = #str
+    for i = 1, len do
+        local c = str:byte(i)
+        freq[c] = (freq[c] or 0) + 1
+    end
+
+    local entropy = 0
+    for _, count in pairs(freq) do
+        local p = count / len
+        if p > 0 then
+            entropy = entropy - p * (math.log(p) / log2)
+        end
+    end
+
+    return entropy
+end
+
+-------------------------------------------------------------------------------
+-- Check for hex-encoded strings
+-------------------------------------------------------------------------------
+local function checkHexEncoding(line, lineNum, resource, file, findings)
+    -- Long hex sequences: \x50\x65\x72\x66...
+    local hexSeq = line:match('(\\x%x%x\\x%x%x\\x%x%x\\x%x%x\\x%x%x+)')
+    if hexSeq then
+        -- Check against known signatures
+        local matched = false
+        for sig, name in pairs(Config.HexSignatures) do
+            if line:find(sig, 1, true) then
+                findings[#findings + 1] = {
+                    severity = 'CRITICAL',
+                    resource = resource,
+                    file = file,
+                    line = lineNum,
+                    description = ('Hex-encoded "%s" detected — obfuscation evasion'):format(name),
+                    content = line:sub(1, 200),
+                }
+                matched = true
+                break
+            end
+        end
+
+        if not matched then
+            findings[#findings + 1] = {
+                severity = 'HIGH',
+                resource = resource,
+                file = file,
+                line = lineNum,
+                description = 'Long hex-encoded string detected — potential obfuscation',
+                content = line:sub(1, 200),
+            }
+        end
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Check for string.char() building function names
+-------------------------------------------------------------------------------
+local function checkStringChar(line, lineNum, resource, file, findings)
+    -- string.char(80,101,114,...) with more than 5 arguments
+    local charCall = line:match('string%.char%s*%(([^)]+)%)')
+    if charCall then
+        local count = 1
+        for _ in charCall:gmatch(',') do
+            count = count + 1
+        end
+        if count > 5 then
+            -- Try to decode what it builds
+            local decoded = {}
+            for num in charCall:gmatch('(%d+)') do
+                local n = tonumber(num)
+                if n and n >= 32 and n <= 126 then
+                    decoded[#decoded + 1] = string.char(n)
+                end
+            end
+            local decodedStr = table.concat(decoded)
+
+            findings[#findings + 1] = {
+                severity = 'CRITICAL',
+                resource = resource,
+                file = file,
+                line = lineNum,
+                description = ('string.char() building function name (%d chars) — obfuscation'):format(count),
+                content = ('Decoded: "%s"'):format(decodedStr:sub(1, 100)),
+            }
+        end
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Check for hex array decoding pattern
+-------------------------------------------------------------------------------
+local function checkHexArrayDecode(line, lineNum, resource, file, findings)
+    -- tonumber(var, 16) combined with string.char — hex array decode pattern
+    if line:match('string%.char%s*%(%s*tonumber%s*%(.-,%s*16%s*%)') then
+        findings[#findings + 1] = {
+            severity = 'CRITICAL',
+            resource = resource,
+            file = file,
+            line = lineNum,
+            description = 'Hex array decoding pattern — string.char(tonumber(x, 16))',
+            content = line:sub(1, 200),
+        }
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Check for domain matches in URLs
+-------------------------------------------------------------------------------
+local function checkDomains(line, lineNum, resource, file, findings)
+    -- Check malicious domains
+    local lineLower = line:lower()
+    for _, domain in ipairs(Config.MaliciousDomains) do
+        if lineLower:find(domain, 1, true) then
+            findings[#findings + 1] = {
+                severity = 'CRITICAL',
+                resource = resource,
+                file = file,
+                line = lineNum,
+                description = ('Known malicious domain detected: %s'):format(domain),
+                content = line:sub(1, 200),
+            }
+            return -- One domain match per line is enough
+        end
+    end
+
+    -- Check suspicious URL patterns
+    for _, pattern in ipairs(Config.SuspiciousURLPatterns) do
+        if line:match(pattern) then
+            findings[#findings + 1] = {
+                severity = 'HIGH',
+                resource = resource,
+                file = file,
+                line = lineNum,
+                description = ('Suspicious URL pattern: %s'):format(pattern),
+                content = line:sub(1, 200),
+            }
+            return
+        end
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Check for Discord webhook exfiltration patterns
+-------------------------------------------------------------------------------
+local function checkWebhookExfiltration(content, resource, file, findings)
+    local hasWebhook = content:find('discord%.com/api/webhooks/') or content:find('discordapp%.com/api/webhooks/')
+    if not hasWebhook then return end
+
+    local hasGetConvar = content:find('GetConvar') and (
+        content:find('sv_licenseKey') or
+        content:find('rcon_password') or
+        content:find('mysql_connection_string') or
+        content:find('steam_webApiKey')
+    )
+
+    local hasIdentifierLoop = content:find('GetPlayerIdentifier') and (
+        content:find('GetNumPlayerIndices') or
+        content:find('GetPlayers') or
+        content:find('for.-pairs')
+    )
+
+    if hasGetConvar then
+        findings[#findings + 1] = {
+            severity = 'CRITICAL',
+            resource = resource,
+            file = file,
+            line = nil,
+            description = 'Discord webhook + sensitive convar access — credential exfiltration pattern',
+            content = nil,
+        }
+    end
+
+    if hasIdentifierLoop then
+        findings[#findings + 1] = {
+            severity = 'HIGH',
+            resource = resource,
+            file = file,
+            line = nil,
+            description = 'Discord webhook + bulk player identifier collection — data exfiltration pattern',
+            content = nil,
+        }
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Scan a single file's content
+-------------------------------------------------------------------------------
+function Scanner.ScanFileContent(content, resource, file)
+    local findings = {}
+
+    if not content or content == '' then return findings end
+
+    -- Full-file pattern checks
+    checkWebhookExfiltration(content, resource, file, findings)
+
+    -- Per-line scanning
+    local lineNum = 0
+    for line in content:gmatch('[^\r\n]+') do
+        lineNum = lineNum + 1
+
+        -- Skip comments
+        local trimmed = line:match('^%s*(.-)%s*$') or ''
+        if trimmed:sub(1, 2) == '--' then
+            goto continue
+        end
+
+        -- Pattern matching
+        for _, pat in ipairs(Config.MalwarePatterns) do
+            if line:match(pat.pattern) then
+                findings[#findings + 1] = {
+                    severity = pat.severity,
+                    resource = resource,
+                    file = file,
+                    line = lineNum,
+                    description = pat.description,
+                    content = line:sub(1, 200),
+                }
+            end
+        end
+
+        -- Hex encoding detection
+        checkHexEncoding(line, lineNum, resource, file, findings)
+
+        -- string.char() building
+        checkStringChar(line, lineNum, resource, file, findings)
+
+        -- Hex array decode
+        checkHexArrayDecode(line, lineNum, resource, file, findings)
+
+        -- Domain checking
+        checkDomains(line, lineNum, resource, file, findings)
+
+        -- Shannon entropy (only for long lines)
+        if #trimmed >= Config.EntropyMinLineLength then
+            local entropy = shannonEntropy(trimmed)
+            if entropy > Config.EntropyThreshold then
+                findings[#findings + 1] = {
+                    severity = 'HIGH',
+                    resource = resource,
+                    file = file,
+                    line = lineNum,
+                    description = ('High Shannon entropy: %.2f bits/char (threshold: %.1f) — potential obfuscation'):format(entropy, Config.EntropyThreshold),
+                    content = trimmed:sub(1, 100) .. '...',
+                }
+            end
+        end
+
+        ::continue::
+    end
+
+    return findings
+end
+
+-------------------------------------------------------------------------------
+-- Get list of script files from a resource's metadata
+-------------------------------------------------------------------------------
+local function getResourceScripts(resName)
+    local scripts = {}
+    local scriptTypes = { 'server_script', 'client_script', 'shared_script' }
+
+    for _, scriptType in ipairs(scriptTypes) do
+        local count = GetNumResourceMetadata(resName, scriptType)
+        if count and count > 0 then
+            for i = 0, count - 1 do
+                local scriptFile = GetResourceMetadata(resName, scriptType, i)
+                if scriptFile and scriptFile ~= '' then
+                    -- Handle glob patterns like 'server/*.lua'
+                    if scriptFile:find('%*') then
+                        -- For glob patterns we need to try common expansions
+                        -- FiveM resolves these internally, we can't enumerate directly
+                        -- Mark it as a glob for special handling
+                        scripts[#scripts + 1] = { file = scriptFile, glob = true, type = scriptType }
+                    else
+                        scripts[#scripts + 1] = { file = scriptFile, glob = false, type = scriptType }
+                    end
+                end
+            end
+        end
+    end
+
+    return scripts
+end
+
+-------------------------------------------------------------------------------
+-- Try to expand glob patterns by reading known file patterns
+-------------------------------------------------------------------------------
+local function tryReadFile(resName, filePath)
+    local content = LoadResourceFile(resName, filePath)
+    return content
+end
+
+-------------------------------------------------------------------------------
+-- Scan a single resource
+-------------------------------------------------------------------------------
+function Scanner.ScanResource(resName)
+    if Config.WhitelistedResources[resName] then
+        return {}
+    end
+
+    local state = GetResourceState(resName)
+    if state ~= 'started' and state ~= 'starting' then
+        return {}
+    end
+
+    local allFindings = {}
+    local filesScanned = 0
+
+    -- Get declared scripts from metadata
+    local scripts = getResourceScripts(resName)
+
+    -- Also try to read manifest and config files directly
+    local extraFiles = { 'fxmanifest.lua', '__resource.lua', 'config.lua', 'shared.lua' }
+    for _, f in ipairs(extraFiles) do
+        local content = tryReadFile(resName, f)
+        if content then
+            local findings = Scanner.ScanFileContent(content, resName, f)
+            for _, finding in ipairs(findings) do
+                allFindings[#allFindings + 1] = finding
+            end
+            filesScanned = filesScanned + 1
+        end
+    end
+
+    -- Scan declared script files
+    for _, script in ipairs(scripts) do
+        if not script.glob then
+            local ext = script.file:match('%.(%w+)$')
+            if ext and Config.ScannableExtensions[ext] then
+                local content = tryReadFile(resName, script.file)
+                if content then
+                    local findings = Scanner.ScanFileContent(content, resName, script.file)
+                    for _, finding in ipairs(findings) do
+                        allFindings[#allFindings + 1] = finding
+                    end
+                    filesScanned = filesScanned + 1
+                end
+            end
+        else
+            -- For glob patterns, try common subdirectory files
+            local base = script.file:match('^(.+)/') or ''
+            local commonFiles = {
+                base .. '/main.lua', base .. '/server.lua', base .. '/client.lua',
+                base .. '/init.lua', base .. '/config.lua', base .. '/utils.lua',
+            }
+            for _, f in ipairs(commonFiles) do
+                local content = tryReadFile(resName, f)
+                if content then
+                    local findings = Scanner.ScanFileContent(content, resName, f)
+                    for _, finding in ipairs(findings) do
+                        allFindings[#allFindings + 1] = finding
+                    end
+                    filesScanned = filesScanned + 1
+                end
+            end
+        end
+    end
+
+    if filesScanned > 0 then
+        Alerts.Debug(('Scanned %s: %d files, %d findings'):format(resName, filesScanned, #allFindings))
+    end
+
+    return allFindings
+end
+
+-------------------------------------------------------------------------------
+-- Full scan of all resources
+-------------------------------------------------------------------------------
+function Scanner.FullScan()
+    Alerts.Info('Starting full resource scan...')
+    local startTime = os.clock()
+
+    local allFindings = {}
+    local resourceCount = 0
+
+    local numResources = GetNumResources()
+    for i = 0, numResources - 1 do
+        local resName = GetResourceByFindIndex(i)
+        if resName then
+            local findings = Scanner.ScanResource(resName)
+            if #findings > 0 then
+                for _, finding in ipairs(findings) do
+                    allFindings[#allFindings + 1] = finding
+                    Alerts.Threat(finding.severity, finding.resource, finding.file, finding.description, finding.content)
+                end
+            end
+            resourceCount = resourceCount + 1
+        end
+
+        -- Yield periodically to prevent server freezing
+        if i % 20 == 0 then
+            Wait(0)
+        end
+    end
+
+    local elapsed = os.clock() - startTime
+    Alerts.Info(('Full scan complete: %d resources scanned in %.2fs'):format(resourceCount, elapsed))
+
+    -- Sort findings: CRITICAL first
+    local severityOrder = { CRITICAL = 1, HIGH = 2, MEDIUM = 3, LOW = 4 }
+    table.sort(allFindings, function(a, b)
+        return (severityOrder[a.severity] or 5) < (severityOrder[b.severity] or 5)
+    end)
+
+    Alerts.ScanSummary(allFindings)
+
+    return allFindings
+end
