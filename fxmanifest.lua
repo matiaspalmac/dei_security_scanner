@@ -8,6 +8,8 @@ version '1.0.0'
 description 'Runtime security scanner — backdoor detection, file integrity monitoring, convar protection, and threat alerting for FiveM servers'
 
 shared_scripts {
+    'shared/utils.lua',
+    'locales/*.lua',
     'config.lua',
 }
 

@@ -139,6 +139,10 @@ CreateThread(function()
     -- Wait a moment for all resources to load
     Wait(3000)
 
+    ValidateConfig({
+        { field = 'Locale', required = false, type = 'string' },
+    }, 'dei_security_scanner')
+
     printBanner()
     Alerts.Info('Initializing...')
 
