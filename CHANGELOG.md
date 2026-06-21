@@ -18,6 +18,7 @@ Surveyed Lua-FiveM-Malware-Guard, AntiStateBagCrasher, KRONOX Backdoor-Check, Ze
 - **NUI call-home scanning** (from iDevScanner) — `.html/.htm` now scanned for `new WebSocket`, `navigator.mediaDevices`, `top.citFrames`, `serviceWorker.register`, external `<iframe src>`.
 - **LOLBin/downloader patterns** (from Lua-Malware-Guard command blacklists) — powershell, certutil, bitsadmin, Invoke-WebRequest, `io.popen + curl/wget`.
 - **Known-bad file hash list** (`Config.KnownBadHashes`, from KRONOX) — exact djb2 match → instant CRITICAL; extensible.
+- **Native-invoke evasion** — `GetNative`, `InvokeNative2`, `InvokeFunctionReference` patterns (malware calls natives by hash to dodge name-based scanning).
 
 ### Notes
 - Complements the static `fivem-security-audit` skill: static catches issues in review, this catches what is injected at runtime.

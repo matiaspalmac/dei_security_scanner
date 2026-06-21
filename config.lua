@@ -404,6 +404,23 @@ Config.MalwarePatterns = {
         severity = 'HIGH',
     },
 
+    -- Native-invoke evasion (call natives by hash to dodge name-based detection)
+    {
+        pattern = 'GetNative%s*%(',
+        description = 'GetNative() — dynamic native pointer fetch (detection evasion)',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'InvokeNative2%s*%(',
+        description = 'InvokeNative2() — low-level native call (possible evasion)',
+        severity = 'MEDIUM',
+    },
+    {
+        pattern = 'InvokeFunctionReference%s*%(',
+        description = 'Citizen.InvokeFunctionReference — indirected call (possible evasion)',
+        severity = 'MEDIUM',
+    },
+
     -- Additional Cipher / known-backdoor string markers
     {
         pattern = 'Enchanced_Tabs',
