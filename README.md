@@ -1,43 +1,42 @@
 # dei_security_scanner
 
-Dei Ecosystem — Runtime Security Scanner
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-## Features
-- Backdoor detection across all running resources (60+ malware patterns, 50+ C2 domains/IPs)
-- Full-file RCE proximity detection (PerformHttpRequest + load() across lines)
-- NUI / web-asset call-home scanning (WebSocket, iframe, getUserMedia, serviceWorker)
-- File integrity monitoring with hash comparison + known-bad hash list
-- Critical-file watch for txAdmin `monitor/` (Blum/Warden injection target)
-- Active state-bag crash protection (oversized / flood → drop abuser)
-- Convar protection against unauthorized changes
-- Threat alerting via server console and Discord webhooks
-- Configurable scan intervals and sensitivity levels
+A runtime security scanner that runs inside your FiveM server. A static review catches problems before you deploy; this catches what shows up after boot. Other resources making HTTP calls, files written at runtime, txAdmin getting tampered with. Drop it in, it watches everything and blocks malicious resources as they start.
 
-## Dei FiveM Toolkit — build → audit → protect
+## What it does
 
-| Stage | Tool | Role |
-|-------|------|------|
-| **Build** | [fivem-resource-builder](https://github.com/matiaspalmac/fivem-resource-builder) | scaffold secure-by-default resources |
-| **Audit** | [fivem-security-audit](https://github.com/matiaspalmac/fivem-security-audit) | static review before deploy (CI gate) |
-| **Protect** | dei_security_scanner | runtime detection + blocking in-server |
+- Scans every running resource against 60+ malware patterns and 50+ known C2 domains and IPs
+- Spots remote code execution even when the fetch and the `load()` are split across lines
+- Reads NUI and web assets for call-home behaviour (WebSocket, iframes, microphone access)
+- Hashes files at boot and re-checks them, so runtime injection gets flagged
+- Watches txAdmin's `monitor/` files directly, the spot the Blum and Warden families inject into
+- Blocks a malicious resource on `onResourceStarting` before it can run
+- Stops state-bag crash floods and drops the player behind them
+- Alerts to the server console and a Discord webhook, sorted by severity
 
-This resource is the **protect** stage — the runtime counterpart to the static audit. They share the same 2025-2026 threat intel (Cipher, Blum/Warden families, C2 domains/IPs, supply-chain markers):
+## Install
 
-- **fivem-security-audit** — static, pre-deployment. Reads code in review; catches issues before they ship.
-- **dei_security_scanner** — runtime, in-server. Catches what is injected *after* boot — other resources' HTTP at runtime, files written post-start, txAdmin tampering — and blocks malicious resources on `onResourceStarting`.
+1. Drop the folder in your resources
+2. `ensure dei_security_scanner` in `server.cfg`
+3. Set your webhook and preferences in `config.lua`
 
-Build secure, audit before deploying, keep the scanner running to catch anything that slips in later.
+No dependencies. Standalone, server-side only.
 
-## Notes
-- **Escrow-aware:** escrow-protected (`.fxap`) resources can't be read; the scanner reports them as unscanned rather than falsely clean. Audit the unencrypted vendor copy with `fivem-security-audit` instead.
-- **RedM:** works on `rdr3` resources too — scanning is game-agnostic (Lua/JS pattern + integrity).
+## Good to know
 
-## Dependencies
-- None (standalone server-side resource)
+Escrow-protected (`.fxap`) resources can't be read by anyone, so the scanner reports them as unscanned rather than pretending they're clean. Audit the unencrypted copy before you buy. Works on RedM too; scanning is game-agnostic.
 
-## Installation
-1. Add `ensure dei_security_scanner` to server.cfg
-2. Configure `config.lua` with your webhook URLs and scan preferences
+## The toolkit
 
-## Configuration
-See `config.lua` for all options including scan frequency, alert thresholds, and webhook settings.
+| Stage | Tool |
+|-------|------|
+| Build | [fivem-resource-builder](https://github.com/matiaspalmac/fivem-resource-builder) |
+| Audit | [fivem-security-audit](https://github.com/matiaspalmac/fivem-security-audit) |
+| Protect | **dei_security_scanner** |
+
+Build it secure, audit the diff before you deploy, run the scanner so anything injected later gets caught. The three share the same threat intel.
+
+## License
+
+MIT
