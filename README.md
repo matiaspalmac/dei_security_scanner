@@ -3,11 +3,24 @@
 Dei Ecosystem — Runtime Security Scanner
 
 ## Features
-- Backdoor detection across all running resources
-- File integrity monitoring with hash comparison
+- Backdoor detection across all running resources (60+ malware patterns, 50+ C2 domains/IPs)
+- Full-file RCE proximity detection (PerformHttpRequest + load() across lines)
+- NUI / web-asset call-home scanning (WebSocket, iframe, getUserMedia, serviceWorker)
+- File integrity monitoring with hash comparison + known-bad hash list
+- Critical-file watch for txAdmin `monitor/` (Blum/Warden injection target)
+- Active state-bag crash protection (oversized / flood → drop abuser)
 - Convar protection against unauthorized changes
 - Threat alerting via server console and Discord webhooks
 - Configurable scan intervals and sensitivity levels
+
+## Pairs with fivem-security-audit
+
+This runtime scanner is the live counterpart to the **[fivem-security-audit](https://github.com/matiaspalmac/fivem-security-audit)** static skill. They share the same 2025-2026 threat intel (Cipher, Blum/Warden families, C2 domains/IPs, supply-chain markers) and complement each other:
+
+- **fivem-security-audit** — static, pre-deployment. Reads code in review; catches issues before they ship.
+- **dei_security_scanner** — runtime, in-server. Catches what is injected *after* boot — other resources' HTTP at runtime, files written post-start, txAdmin tampering — and blocks malicious resources on `onResourceStarting`.
+
+Run the static audit before deploying a resource; keep the scanner running to catch anything that slips in later.
 
 ## Dependencies
 - None (standalone server-side resource)

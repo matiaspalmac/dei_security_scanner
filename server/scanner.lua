@@ -136,6 +136,23 @@ local function checkDomains(line, lineNum, resource, file, findings)
         end
     end
 
+    -- Check known C2 IP addresses
+    if Config.MaliciousIPs then
+        for _, ip in ipairs(Config.MaliciousIPs) do
+            if line:find(ip, 1, true) then
+                findings[#findings + 1] = {
+                    severity = 'CRITICAL',
+                    resource = resource,
+                    file = file,
+                    line = lineNum,
+                    description = ('Known C2 IP address detected: %s'):format(ip),
+                    content = line:sub(1, 200),
+                }
+                return
+            end
+        end
+    end
+
     -- Check suspicious URL patterns
     for _, pattern in ipairs(Config.SuspiciousURLPatterns) do
         if line:match(pattern) then
@@ -196,6 +213,55 @@ local function checkWebhookExfiltration(content, resource, file, findings)
 end
 
 -------------------------------------------------------------------------------
+-- Full-file RCE proximity check — fetch + dynamic exec anywhere in the same file.
+-- Catches backdoors that split PerformHttpRequest and load() across lines (a
+-- common evasion against single-line pattern matching).
+-------------------------------------------------------------------------------
+local function checkRceProximity(content, resource, file, findings)
+    if not content:find('PerformHttpRequest') then return end
+    local hasExec = content:find('load%s*%(')
+        or content:find('loadstring%s*%(')
+        or content:find('assert%s*%(%s*load')
+    if hasExec then
+        findings[#findings + 1] = {
+            severity = 'CRITICAL',
+            resource = resource,
+            file = file,
+            line = nil,
+            description = 'PerformHttpRequest and dynamic execution (load/loadstring) in the same file — remote code execution backdoor pattern',
+            content = nil,
+        }
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Known-bad file hash check (djb2 of full content vs Config.KnownBadHashes)
+-------------------------------------------------------------------------------
+local function djb2Hash(str)
+    if not str then return 0 end
+    local hash = 5381
+    for i = 1, #str do
+        hash = ((hash << 5) + hash + str:byte(i)) & 0xFFFFFFFF
+    end
+    return hash
+end
+
+local function checkKnownHash(content, resource, file, findings)
+    if not Config.KnownBadHashes then return end
+    local label = Config.KnownBadHashes[djb2Hash(content)]
+    if label then
+        findings[#findings + 1] = {
+            severity = 'CRITICAL',
+            resource = resource,
+            file = file,
+            line = nil,
+            description = ('Known malicious file (hash match): %s'):format(label),
+            content = nil,
+        }
+    end
+end
+
+-------------------------------------------------------------------------------
 -- Scan a single file's content
 -------------------------------------------------------------------------------
 function Scanner.ScanFileContent(content, resource, file)
@@ -203,7 +269,9 @@ function Scanner.ScanFileContent(content, resource, file)
 
     if not content or content == '' then return findings end
 
-    -- Full-file pattern checks
+    -- Full-file checks
+    checkKnownHash(content, resource, file, findings)
+    checkRceProximity(content, resource, file, findings)
     checkWebhookExfiltration(content, resource, file, findings)
 
     -- Per-line scanning
@@ -331,6 +399,34 @@ function Scanner.ScanResource(resName)
                 allFindings[#allFindings + 1] = finding
             end
             filesScanned = filesScanned + 1
+        end
+    end
+
+    -- Scan NUI / declared 'file' assets (html, js) and ui_page
+    do
+        local nuiFiles = {}
+        local fileCount = GetNumResourceMetadata(resName, 'file')
+        if fileCount and fileCount > 0 then
+            for i = 0, fileCount - 1 do
+                local f = GetResourceMetadata(resName, 'file', i)
+                if f and f ~= '' and not f:find('%*') then nuiFiles[#nuiFiles + 1] = f end
+            end
+        end
+        local uiPage = GetResourceMetadata(resName, 'ui_page', 0)
+        if uiPage and uiPage ~= '' then nuiFiles[#nuiFiles + 1] = uiPage end
+
+        for _, f in ipairs(nuiFiles) do
+            local ext = f:match('%.(%w+)$')
+            if ext and Config.ScannableExtensions[ext] then
+                local content = tryReadFile(resName, f)
+                if content then
+                    local findings = Scanner.ScanFileContent(content, resName, f)
+                    for _, finding in ipairs(findings) do
+                        allFindings[#allFindings + 1] = finding
+                    end
+                    filesScanned = filesScanned + 1
+                end
+            end
         end
     end
 

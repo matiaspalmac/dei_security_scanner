@@ -90,7 +90,65 @@ function Integrity.SnapshotAll()
         end
     end
 
+    Integrity.SnapshotCritical()
+
     Alerts.Info(('Integrity baseline built: %d resources indexed'):format(count))
+end
+
+-------------------------------------------------------------------------------
+-- Snapshot critical watch files (bypasses the whitelist — see Config.CriticalWatchFiles)
+-------------------------------------------------------------------------------
+function Integrity.SnapshotCritical()
+    if not Config.CriticalWatchFiles then return end
+    for _, entry in ipairs(Config.CriticalWatchFiles) do
+        local content = LoadResourceFile(entry.resource, entry.file)
+        if content then
+            fileHashes[entry.resource] = fileHashes[entry.resource] or {}
+            fileHashes[entry.resource][entry.file] = djb2Hash(content)
+            Alerts.Debug(('Critical watch baseline: %s/%s'):format(entry.resource, entry.file))
+        end
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Verify critical watch files for tampering (change = likely supply-chain injection)
+-------------------------------------------------------------------------------
+function Integrity.VerifyCritical()
+    if not Config.CriticalWatchFiles then return {} end
+    local findings = {}
+
+    for _, entry in ipairs(Config.CriticalWatchFiles) do
+        local content = LoadResourceFile(entry.resource, entry.file)
+        if content then
+            local currentHash = djb2Hash(content)
+            local baseline = fileHashes[entry.resource] and fileHashes[entry.resource][entry.file]
+
+            if baseline == nil then
+                -- File appeared after baseline (txAdmin started late) — snapshot it now
+                fileHashes[entry.resource] = fileHashes[entry.resource] or {}
+                fileHashes[entry.resource][entry.file] = currentHash
+            elseif currentHash ~= baseline then
+                findings[#findings + 1] = {
+                    severity = 'CRITICAL',
+                    resource = entry.resource,
+                    file = entry.file,
+                    description = 'Critical txAdmin file modified at runtime — likely supply-chain injection (Blum/Warden)',
+                    content = ('Hash changed: %u -> %u'):format(baseline, currentHash),
+                }
+
+                -- Scan the modified content for the specific markers
+                local scanFindings = Scanner.ScanFileContent(content, entry.resource, entry.file)
+                for _, f in ipairs(scanFindings) do
+                    f.description = '[CRITICAL WATCH] ' .. f.description
+                    findings[#findings + 1] = f
+                end
+
+                fileHashes[entry.resource][entry.file] = currentHash
+            end
+        end
+    end
+
+    return findings
 end
 
 -------------------------------------------------------------------------------
@@ -197,6 +255,13 @@ function Integrity.VerifyAll()
         if i % 30 == 0 then
             Wait(0)
         end
+    end
+
+    -- Critical watch files (txAdmin monitor, etc.) — outside the normal whitelist
+    local criticalFindings = Integrity.VerifyCritical()
+    for _, finding in ipairs(criticalFindings) do
+        allFindings[#allFindings + 1] = finding
+        Alerts.Threat(finding.severity, finding.resource, finding.file, finding.description, finding.content)
     end
 
     if #allFindings > 0 then

@@ -1,5 +1,4 @@
 Config = {}
-Config.Locale = 'es'
 
 -------------------------------------------------------------------------------
 -- General
@@ -23,6 +22,17 @@ Config.WhitelistedResources = {
 }
 
 -------------------------------------------------------------------------------
+-- Critical files to integrity-watch even if their resource is whitelisted.
+-- The Blum/Warden family injects into txAdmin's monitor resource, which is
+-- whitelisted from normal scanning. We watch these specific files for CHANGE
+-- (hash diff) only, avoiding false positives on txAdmin's legitimate bundle.
+-------------------------------------------------------------------------------
+Config.CriticalWatchFiles = {
+    { resource = 'monitor', file = 'resource/sv_main.lua' },       -- Blum cloaking target
+    { resource = 'monitor', file = 'resource/sv_resources.lua' },  -- Blum RCE backdoor target
+}
+
+-------------------------------------------------------------------------------
 -- File extensions to scan
 -------------------------------------------------------------------------------
 Config.ScannableExtensions = {
@@ -31,6 +41,17 @@ Config.ScannableExtensions = {
     ['mjs'] = true,
     ['cjs'] = true,
     ['ts'] = true,
+    ['html'] = true,    -- NUI call-home / iframe / WebSocket C2
+    ['htm'] = true,
+}
+
+-------------------------------------------------------------------------------
+-- Known-bad file hashes (djb2 of full file content). Exact match → instant
+-- CRITICAL. Extend with hashes of confirmed backdoor files you encounter.
+-- Format: [hash] = 'label'
+-------------------------------------------------------------------------------
+Config.KnownBadHashes = {
+    -- [123456789] = 'Cipher loader host_lock.lua',
 }
 
 -------------------------------------------------------------------------------
@@ -40,12 +61,41 @@ Config.MaliciousDomains = {
     'cipher-panel.me',
     'ciphercheats.com',
     'blum-panel.me',
+    'warden-panel.me',                      -- Blum Panel rename (2025-2026)
+    '9ns1.com',                             -- Blum/Warden C2
+    '2ns3.net',                             -- Blum/Warden fallback
+    'giithub.net',                          -- github typosquat (Blum/Warden)
+    'fivems.lt',                            -- Blum/Warden distribution
+    'jking.lt',                             -- Blum/Warden
+    'gfxpanel.org',                         -- GFX Panel (sister product)
+    'kutingplays.com',                      -- GFX Panel
+    -- Blum/Warden replicator IOC set (ImJer iocs/domains.txt)
+    'blum-panel.com',
+    '0xchitado.com',
+    '2312321321321213.com',
+    '5mscripts.net',
+    'bhlool.com',
+    'bybonvieux.com',
+    'fivemgtax.com',
+    'flowleakz.org',
+    'iwantaticket.org',
+    'l00x.org',
+    'monloox.com',
+    'noanimeisgay.com',
+    'ryenz.net',
+    'spacedev.fr',
+    'trezz.org',
+    'z1lly.org',
+    '2nit32.com',
+    'useer.it.com',
+    'wsichkidolu.com',
     'fivehub-panel.site',
     'fivehub.xyz',
     'keyx.club',
     'dark-utilities.xyz',
     'ketamin.cc',
     'admin-panel.sbs',
+    'spectre.sbs',
     'malware-panel.io',
     'docsfivem.com',
     'thedreamoffivem.com',
@@ -53,6 +103,17 @@ Config.MaliciousDomains = {
     'pqzskjptss.shop',
     'abxcgraovp.pics',
     'sayebrouhk.com',
+}
+
+-------------------------------------------------------------------------------
+-- Known C2 IP addresses (substring match against URLs / socket targets)
+-------------------------------------------------------------------------------
+Config.MaliciousIPs = {
+    '185.87.23.198',                        -- Blum/Warden origin C2
+    '185.80.128.35',                        -- Blum/Warden resource hosting
+    '185.80.128.36',                        -- Blum/Warden staging
+    '185.80.130.168',                       -- GFX Panel
+    '13.248.213.45',                        -- AWS fallback (2ns3.net)
 }
 
 -------------------------------------------------------------------------------
@@ -254,6 +315,149 @@ Config.MalwarePatterns = {
         severity = 'HIGH',
     },
 
+    -- Blum / Warden family markers (2025-2026)
+    {
+        pattern = 'X%-TxAdmin%-Token',
+        description = 'X-TxAdmin-Token reference — txAdmin session hijack (Blum/Warden)',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'GlobalState%.miauss',
+        description = 'GlobalState.miauss — Blum dropper active beacon',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'GlobalState%.ggWP',
+        description = 'GlobalState.ggWP — Blum/Warden replicator active beacon',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'JohnsUrUncle',
+        description = 'JohnsUrUncle — known Blum/Warden backdoor admin account',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'helpEmptyCode',
+        description = "Marker 'helpEmptyCode' — Warden backdoor signature",
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'RESOURCE_EXCLUDE',
+        description = 'RESOURCE_EXCLUDE — txAdmin resource cloaking (Blum/Warden)',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'isExcludedResource',
+        description = 'isExcludedResource — txAdmin resource cloaking helper',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'onServerResourceFail',
+        description = 'onServerResourceFail hook — Warden cloaking/persistence',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'decompressFromUTF16',
+        description = 'decompressFromUTF16 (LZString) — JScrambler payload deobfuscation',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'fromCharCode.-%^',
+        description = 'String.fromCharCode(a[i]^k) — JS XOR dropper (Blum/Warden)',
+        severity = 'HIGH',
+    },
+    {
+        pattern = '[%w_]*_builder%.js',
+        description = 'Reference to *_builder.js — build-pipeline injection target',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'babel_config%.js',
+        description = 'Reference to babel_config.js — build-pipeline injection target',
+        severity = 'HIGH',
+    },
+
+    -- NUI / web-asset call-home (scanned in .html/.js)
+    {
+        pattern = 'new%s+WebSocket%s*%(',
+        description = 'new WebSocket() in NUI — possible persistent C2 channel',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'navigator%.mediaDevices',
+        description = 'navigator.mediaDevices in NUI — microphone/camera access',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'top%.citFrames',
+        description = 'top.citFrames access — cross-resource NUI iframe hijacking',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'serviceWorker%.register',
+        description = 'serviceWorker.register in NUI — browser-context persistence',
+        severity = 'HIGH',
+    },
+    {
+        pattern = '<iframe[^>]+src%s*=%s*["\']https?://',
+        description = 'External iframe in NUI — data exfiltration / hijack surface',
+        severity = 'HIGH',
+    },
+
+    -- Additional Cipher / known-backdoor string markers
+    {
+        pattern = 'Enchanced_Tabs',
+        description = "Marker 'Enchanced_Tabs' (sic) — known Cipher backdoor signature",
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'helperServer',
+        description = "Marker 'helperServer' — known backdoor signature",
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'd0g3',
+        description = "'d0g3' — known Lua obfuscator signature used by FiveM malware",
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'Inject%s*%(',
+        description = 'Inject() call — common backdoor injection routine',
+        severity = 'HIGH',
+    },
+
+    -- LOLBin / OS downloader indicators (often inside os.execute/io.popen or staged strings)
+    {
+        pattern = 'powershell',
+        description = 'powershell reference — Windows LOLBin (download/exec staging)',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'certutil',
+        description = 'certutil reference — Windows LOLBin used to download/decode payloads',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'bitsadmin',
+        description = 'bitsadmin reference — Windows LOLBin file transfer',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'Invoke%-WebRequest',
+        description = 'Invoke-WebRequest — PowerShell downloader',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'io%.popen%s*%(.-curl',
+        description = 'io.popen + curl — remote download via shell',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'io%.popen%s*%(.-wget',
+        description = 'io.popen + wget — remote download via shell',
+        severity = 'CRITICAL',
+    },
+
     -- Base64 / XOR obfuscation
     {
         pattern = 'gsub.*[A-Za-z0-9+/].*load',
@@ -316,6 +520,19 @@ Config.SensitiveConvars = {
     'rcon_password',
     'mysql_connection_string',
     'steam_webApiKey',
+}
+
+-------------------------------------------------------------------------------
+-- Active state-bag crash protection (runtime mitigation, complements
+-- rateLimiter_stateBag_* convars). Detects oversized / flooded state-bag
+-- changes from a client and optionally drops the abuser.
+-------------------------------------------------------------------------------
+Config.StateBagProtection = {
+    enabled = true,
+    maxValueBytes = 16000,                  -- reject/kick on a single value larger than this
+    maxChangesPerSec = 50,                  -- per-source change rate before flood action
+    action = 'kick',                        -- 'kick' (DropPlayer) or 'log' (alert only)
+    kickMessage = 'State bag abuse detected',
 }
 
 -------------------------------------------------------------------------------
