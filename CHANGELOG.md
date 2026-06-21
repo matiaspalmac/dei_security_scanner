@@ -19,6 +19,7 @@ Surveyed Lua-FiveM-Malware-Guard, AntiStateBagCrasher, KRONOX Backdoor-Check, Ze
 - **LOLBin/downloader patterns** (from Lua-Malware-Guard command blacklists) — powershell, certutil, bitsadmin, Invoke-WebRequest, `io.popen + curl/wget`.
 - **Known-bad file hash list** (`Config.KnownBadHashes`, from KRONOX) — exact djb2 match → instant CRITICAL; extensible.
 - **Native-invoke evasion** — `GetNative`, `InvokeNative2`, `InvokeFunctionReference` patterns (malware calls natives by hash to dodge name-based scanning).
+- **Escrow-aware** — resources whose declared scripts are unreadable (`.fxap`) are reported as unscanned, not falsely clean. Works on RedM (rdr3) too (game-agnostic).
 
 ### Notes
 - Complements the static `fivem-security-audit` skill: static catches issues in review, this catches what is injected at runtime.

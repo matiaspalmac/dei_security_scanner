@@ -22,6 +22,10 @@ This runtime scanner is the live counterpart to the **[fivem-security-audit](htt
 
 Run the static audit before deploying a resource; keep the scanner running to catch anything that slips in later.
 
+## Notes
+- **Escrow-aware:** escrow-protected (`.fxap`) resources can't be read; the scanner reports them as unscanned rather than falsely clean. Audit the unencrypted vendor copy with `fivem-security-audit` instead.
+- **RedM:** works on `rdr3` resources too — scanning is game-agnostic (Lua/JS pattern + integrity).
+
 ## Dependencies
 - None (standalone server-side resource)
 

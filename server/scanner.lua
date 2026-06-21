@@ -466,6 +466,10 @@ function Scanner.ScanResource(resName)
 
     if filesScanned > 0 then
         Alerts.Debug(('Scanned %s: %d files, %d findings'):format(resName, filesScanned, #allFindings))
+    elseif #scripts > 0 then
+        -- Declared scripts but nothing readable → escrow-protected (.fxap) or path-mismatch.
+        -- Escrowed source cannot be scanned; the resource is only as safe as its vendor.
+        Alerts.Info(('%s: declared scripts unreadable (likely escrow-protected) — not scanned'):format(resName))
     end
 
     return allFindings
