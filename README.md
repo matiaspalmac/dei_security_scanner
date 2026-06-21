@@ -13,14 +13,20 @@ Dei Ecosystem — Runtime Security Scanner
 - Threat alerting via server console and Discord webhooks
 - Configurable scan intervals and sensitivity levels
 
-## Pairs with fivem-security-audit
+## Dei FiveM Toolkit — build → audit → protect
 
-This runtime scanner is the live counterpart to the **[fivem-security-audit](https://github.com/matiaspalmac/fivem-security-audit)** static skill. They share the same 2025-2026 threat intel (Cipher, Blum/Warden families, C2 domains/IPs, supply-chain markers) and complement each other:
+| Stage | Tool | Role |
+|-------|------|------|
+| **Build** | [fivem-resource-builder](https://github.com/matiaspalmac/fivem-resource-builder) | scaffold secure-by-default resources |
+| **Audit** | [fivem-security-audit](https://github.com/matiaspalmac/fivem-security-audit) | static review before deploy (CI gate) |
+| **Protect** | dei_security_scanner | runtime detection + blocking in-server |
+
+This resource is the **protect** stage — the runtime counterpart to the static audit. They share the same 2025-2026 threat intel (Cipher, Blum/Warden families, C2 domains/IPs, supply-chain markers):
 
 - **fivem-security-audit** — static, pre-deployment. Reads code in review; catches issues before they ship.
 - **dei_security_scanner** — runtime, in-server. Catches what is injected *after* boot — other resources' HTTP at runtime, files written post-start, txAdmin tampering — and blocks malicious resources on `onResourceStarting`.
 
-Run the static audit before deploying a resource; keep the scanner running to catch anything that slips in later.
+Build secure, audit before deploying, keep the scanner running to catch anything that slips in later.
 
 ## Notes
 - **Escrow-aware:** escrow-protected (`.fxap`) resources can't be read; the scanner reports them as unscanned rather than falsely clean. Audit the unencrypted vendor copy with `fivem-security-audit` instead.
