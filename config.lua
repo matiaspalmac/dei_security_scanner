@@ -33,6 +33,91 @@ Config.CriticalWatchFiles = {
 }
 
 -------------------------------------------------------------------------------
+-- Trust / context-awareness (false-positive suppression)
+--
+-- Trusted resources are STILL scanned (a supply-chain backdoor injected into a
+-- base/known-good resource must be caught), but *heuristic* findings that are
+-- routinely benign in legitimate code (see Config.ContextSensitivePatterns) are
+-- suppressed or downgraded for them. HARD indicators of compromise (malicious
+-- domains/IPs, known-bad hashes, helpCode/c:c backdoor events, JohnsUrUncle,
+-- GlobalState.miauss/ggWP, X-TxAdmin-Token, txData/admins.json, RCE proximity,
+-- os.execute, etc.) ALWAYS fire — trust never blinds those. This removes the
+-- noise from cfx base resources (sessionmanager's own host_lock.lua, mapmanager's
+-- Start/StopResource, oxmysql reading mysql_connection_string) without lowering
+-- real detection.
+-------------------------------------------------------------------------------
+Config.TrustedResources = {
+    -- Cfx base resources (ship with FXServer / txAdmin)
+    ['sessionmanager'] = true,
+    ['sessionmanager-rdr3'] = true,
+    ['mapmanager'] = true,
+    ['spawnmanager'] = true,
+    ['baseevents'] = true,
+    ['basic-gamemode'] = true,
+    ['chat'] = true,
+    ['chat-theme-gtao'] = true,
+    ['hardcap'] = true,
+    ['rconlog'] = true,
+    ['scoreboard'] = true,
+    ['playernames'] = true,
+    ['fivem'] = true,
+    ['fivem-awesome1'] = true,
+    ['fivem-map-skater'] = true,
+    ['fivem-map-hipster'] = true,
+    ['gameInit'] = true,
+    ['runcode'] = true,
+    -- Ubiquitous infrastructure that legitimately touches sensitive surfaces
+    ['oxmysql'] = true,                     -- reads mysql_connection_string by design
+}
+
+-- Any resource whose name starts with one of these prefixes is trusted.
+-- The whole dei_* ecosystem is first-party and known-good.
+Config.TrustedResourcePrefixes = {
+    'dei_',
+}
+
+-- What to do with a context-sensitive heuristic finding in a TRUSTED resource:
+--   'suppress'  → drop it (logged at DEBUG, counted in the summary)
+--   'downgrade' → keep it but lower the severity to LOW (audit trail, no alarm)
+Config.AllowlistMode = 'suppress'
+
+-- Explicit per-resource allowlist. Keys are resource names (or '*' for global);
+-- values are a list of Lua patterns matched against a finding's description. A
+-- match suppresses that finding for that resource — even if the resource is not
+-- in Config.TrustedResources. Use this for surgical, audited exceptions.
+Config.AllowList = {
+    -- ['some_vendor_script'] = { 'StartResource', 'LoadResourceFile' },
+    -- ['*'] = { 'High Shannon entropy' },   -- (not recommended globally)
+}
+
+-- Heuristic / easily-false-positive detections. In a trusted resource these are
+-- suppressed/downgraded per Config.AllowlistMode. Matched (Lua patterns) against
+-- the finding description. HARD IOCs are deliberately NOT listed here.
+Config.ContextSensitivePatterns = {
+    'StartResource',
+    'StopResource',
+    'mysql_connection_string',
+    'steam_webApiKey',
+    'host_lock',                            -- sessionmanager ships host_lock.lua
+    'Reference to sessionmanager',
+    'Reference to %[system%]',
+    'Reference to %[builders%]',
+    'LoadResourceFile',
+    'GetNumResources',
+    'hardware token access',                -- the MEDIUM GetPlayerToken finding only
+    'io%.open in write',
+    'txData directory reference',           -- not txData/admins.json (that stays CRITICAL)
+    'GetNative%(',
+    'InvokeNative2',
+    'InvokeFunctionReference',
+    '_builder%.js',
+    'babel_config',
+    'decompressFromUTF16',
+    'High Shannon entropy',
+    'Long hex%-encoded string',             -- generic; known hex signatures still fire
+}
+
+-------------------------------------------------------------------------------
 -- File extensions to scan
 -------------------------------------------------------------------------------
 Config.ScannableExtensions = {

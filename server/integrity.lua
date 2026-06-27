@@ -136,8 +136,10 @@ function Integrity.VerifyCritical()
                     content = ('Hash changed: %u -> %u'):format(baseline, currentHash),
                 }
 
-                -- Scan the modified content for the specific markers
-                local scanFindings = Scanner.ScanFileContent(content, entry.resource, entry.file)
+                -- Scan the modified content for the specific markers. A watched
+                -- txAdmin file changing at runtime is the highest-signal supply-
+                -- chain event there is, so bypass the allowlist for full detection.
+                local scanFindings = Scanner.ScanFileContent(content, entry.resource, entry.file, { noSuppress = true })
                 for _, f in ipairs(scanFindings) do
                     f.description = '[CRITICAL WATCH] ' .. f.description
                     findings[#findings + 1] = f

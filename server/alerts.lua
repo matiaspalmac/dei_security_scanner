@@ -27,6 +27,7 @@ end
 
 local RESOURCE_NAME = GetCurrentResourceName()
 local PREFIX = '^3[DEI-SECURITY]^0'
+local VERSION = GetResourceMetadata(RESOURCE_NAME, 'version', 0) or '1.2.0'
 
 -------------------------------------------------------------------------------
 -- Internal logging
@@ -178,7 +179,7 @@ function Alerts.SendWebhook(severity, resource, file, description, details)
         color = color,
         fields = fields,
         timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ'),
-        footer = { text = 'Dei Security Scanner v1.0' },
+        footer = { text = 'Dei Security Scanner v' .. VERSION },
     }
 
     local payload = json.encode({
@@ -245,7 +246,7 @@ function Alerts.ScanSummary(results)
             color = color,
             fields = fields,
             timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ'),
-            footer = { text = 'Dei Security Scanner v1.0' },
+            footer = { text = 'Dei Security Scanner v' .. VERSION },
         }
 
         local payload = json.encode({

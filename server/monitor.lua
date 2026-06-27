@@ -102,20 +102,29 @@ function Monitor.ScanConvarAccess()
                         if scriptFile and not scriptFile:find('%*') then
                             local content = LoadResourceFile(resName, scriptFile)
                             if content then
+                                local trusted = Scanner.IsTrusted(resName)
                                 for _, convar in ipairs(Config.SensitiveConvars) do
                                     local pattern = "GetConvar%s*%(%s*['\"]" .. convar:gsub('_', '%%_') .. "['\"]"
                                     if content:find(pattern) then
-                                        findings[#findings + 1] = {
-                                            severity = convar == 'rcon_password' and 'CRITICAL' or 'HIGH',
-                                            resource = resName,
-                                            file = scriptFile,
-                                            description = ('Resource reads sensitive convar: %s'):format(convar),
-                                        }
-                                        Alerts.Threat(
-                                            convar == 'rcon_password' and 'CRITICAL' or 'HIGH',
-                                            resName, scriptFile,
-                                            ('Reads sensitive convar: %s — verify this is legitimate'):format(convar)
-                                        )
+                                        -- rcon_password / sv_licenseKey reads are always alerted (high-value
+                                        -- secrets). For trusted/known-good resources, the routine
+                                        -- mysql_connection_string / steam_webApiKey reads (e.g. oxmysql,
+                                        -- dei_*) are legitimate config access — suppress the noise.
+                                        local highValue = convar == 'rcon_password' or convar == 'sv_licenseKey'
+                                        if trusted and not highValue then
+                                            Alerts.Debug(('Suppressed (allowlist) convar read %s in %s/%s'):format(
+                                                convar, resName, scriptFile))
+                                        else
+                                            local severity = convar == 'rcon_password' and 'CRITICAL' or 'HIGH'
+                                            findings[#findings + 1] = {
+                                                severity = severity,
+                                                resource = resName,
+                                                file = scriptFile,
+                                                description = ('Resource reads sensitive convar: %s'):format(convar),
+                                            }
+                                            Alerts.Threat(severity, resName, scriptFile,
+                                                ('Reads sensitive convar: %s — verify this is legitimate'):format(convar))
+                                        end
                                     end
                                 end
                             end

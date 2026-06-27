@@ -2,6 +2,108 @@ Scanner = {}
 
 local RESOURCE_NAME = GetCurrentResourceName()
 
+-- Running total of findings suppressed by the allowlist (audit / summary use).
+local suppressedTotal = 0
+
+-------------------------------------------------------------------------------
+-- Trust / context-awareness (false-positive suppression)
+-------------------------------------------------------------------------------
+
+---@param resName string
+---@return boolean
+function Scanner.IsTrusted(resName)
+    if not resName then return false end
+    if Config.TrustedResources and Config.TrustedResources[resName] then
+        return true
+    end
+    local prefixes = Config.TrustedResourcePrefixes
+    if prefixes then
+        for _, prefix in ipairs(prefixes) do
+            if resName:sub(1, #prefix) == prefix then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Collect the explicit allowlist rules that apply to a resource (resource-specific + '*').
+local function allowRulesFor(resName)
+    local list = Config.AllowList
+    if not list then return nil end
+    local specific, global = list[resName], list['*']
+    if not specific and not global then return nil end
+    return specific, global
+end
+
+local function descMatchesAny(desc, rules)
+    if not rules then return false end
+    for _, pat in ipairs(rules) do
+        if desc:find(pat) then return true end
+    end
+    return false
+end
+
+-- Decide what to do with a single finding: 'allow' | 'suppress' | 'downgrade'.
+---@param resName string
+---@param finding table
+---@return 'allow'|'suppress'|'downgrade'
+function Scanner.Classify(resName, finding)
+    local desc = finding.description or ''
+
+    -- 1) Explicit per-resource (or global) allowlist always suppresses.
+    local specific, global = allowRulesFor(resName)
+    if descMatchesAny(desc, specific) or descMatchesAny(desc, global) then
+        return 'suppress'
+    end
+
+    -- 2) Trusted resource + context-sensitive heuristic → suppress/downgrade.
+    --    Hard IOCs are not in Config.ContextSensitivePatterns, so they fall
+    --    through to 'allow' and always fire — trust never blinds them.
+    if Scanner.IsTrusted(resName) and Config.ContextSensitivePatterns then
+        for _, pat in ipairs(Config.ContextSensitivePatterns) do
+            if desc:find(pat) then
+                return Config.AllowlistMode == 'downgrade' and 'downgrade' or 'suppress'
+            end
+        end
+    end
+
+    return 'allow'
+end
+
+local DOWNGRADE_MAP = { CRITICAL = 'LOW', HIGH = 'LOW', MEDIUM = 'LOW' }
+
+-- Apply the allowlist to a finding list. Returns the filtered list.
+---@param resName string
+---@param findings table[]
+---@return table[]
+function Scanner.FilterFindings(resName, findings)
+    if #findings == 0 then return findings end
+
+    local out = {}
+    for _, f in ipairs(findings) do
+        local verdict = Scanner.Classify(resName, f)
+        if verdict == 'suppress' then
+            suppressedTotal = suppressedTotal + 1
+            if Alerts and Alerts.Debug then
+                Alerts.Debug(('Suppressed (allowlist) %s in %s/%s: %s'):format(
+                    f.severity, resName, f.file or '?', f.description))
+            end
+        elseif verdict == 'downgrade' then
+            f.severity = DOWNGRADE_MAP[f.severity] or f.severity
+            f.suppressed = true
+            f.description = f.description .. ' [allowlisted: trusted resource]'
+            out[#out + 1] = f
+        else
+            out[#out + 1] = f
+        end
+    end
+    return out
+end
+
+function Scanner.GetSuppressedCount() return suppressedTotal end
+function Scanner.ResetSuppressedCount() suppressedTotal = 0 end
+
 -------------------------------------------------------------------------------
 -- Shannon entropy calculation
 -------------------------------------------------------------------------------
@@ -219,9 +321,12 @@ end
 -------------------------------------------------------------------------------
 local function checkRceProximity(content, resource, file, findings)
     if not content:find('PerformHttpRequest') then return end
-    local hasExec = content:find('load%s*%(')
-        or content:find('loadstring%s*%(')
-        or content:find('assert%s*%(%s*load')
+    -- %f[%w_] is a frontier guard: it anchors `load`/`loadstring` to a real word
+    -- boundary so we DON'T match download(), upload(), reload(), preload(), etc.
+    -- (a very common legitimate-code false positive for split-line RCE detection).
+    local hasExec = content:find('%f[%w_]load%s*%(')
+        or content:find('%f[%w_]loadstring%s*%(')
+        or content:find('assert%s*%(%s*%f[%w_]load')
     if hasExec then
         findings[#findings + 1] = {
             severity = 'CRITICAL',
@@ -264,7 +369,11 @@ end
 -------------------------------------------------------------------------------
 -- Scan a single file's content
 -------------------------------------------------------------------------------
-function Scanner.ScanFileContent(content, resource, file)
+---@param content string
+---@param resource string
+---@param file string
+---@param opts? { noSuppress?: boolean }  -- noSuppress bypasses the allowlist (use when a watched file is KNOWN to have changed)
+function Scanner.ScanFileContent(content, resource, file, opts)
     local findings = {}
 
     if not content or content == '' then return findings end
@@ -329,7 +438,11 @@ function Scanner.ScanFileContent(content, resource, file)
         ::continue::
     end
 
-    return findings
+    -- Apply the allowlist / context-awareness layer unless explicitly bypassed.
+    if opts and opts.noSuppress then
+        return findings
+    end
+    return Scanner.FilterFindings(resource, findings)
 end
 
 -------------------------------------------------------------------------------
@@ -481,6 +594,7 @@ end
 function Scanner.FullScan()
     Alerts.Info('Starting full resource scan...')
     local startTime = os.clock()
+    local suppressedBefore = suppressedTotal
 
     local allFindings = {}
     local resourceCount = 0
@@ -507,6 +621,11 @@ function Scanner.FullScan()
 
     local elapsed = os.clock() - startTime
     Alerts.Info(('Full scan complete: %d resources scanned in %.2fs'):format(resourceCount, elapsed))
+
+    local suppressed = suppressedTotal - suppressedBefore
+    if suppressed > 0 then
+        Alerts.Info(('%d finding(s) suppressed by allowlist (trusted/known-good resources) — run with Config.Debug for detail'):format(suppressed))
+    end
 
     -- Sort findings: CRITICAL first
     local severityOrder = { CRITICAL = 1, HIGH = 2, MEDIUM = 3, LOW = 4 }

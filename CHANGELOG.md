@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.2.0] — 2026-06-26
+
+False-positive reduction without lowering real detection. Live runs were flagging legitimate code as CRITICAL/HIGH (e.g. `dei_multichar`/`oxmysql` reading `mysql_connection_string`, `mapmanager`'s `Start/StopResource`, `sessionmanager`'s own `host_lock.lua`).
+
+### Added
+- **Context-aware allowlist** (`config.lua`) — trusted resources are still fully scanned, but *heuristic* findings that are routinely benign in honest code are suppressed or downgraded for them:
+  - `Config.TrustedResources` — known-good cfx base resources (sessionmanager, mapmanager, spawnmanager, chat, scoreboard, …) + `oxmysql`.
+  - `Config.TrustedResourcePrefixes` — name prefixes to trust (`dei_` by default; the whole first-party ecosystem).
+  - `Config.AllowList` — surgical per-resource (or `'*'`) description-pattern exceptions, even for untrusted resources.
+  - `Config.ContextSensitivePatterns` — the heuristic detections eligible for suppression (StartResource/StopResource, mysql_connection_string, host_lock, sessionmanager reference, LoadResourceFile, entropy, generic hex, GetNative, txData-directory ref, etc.).
+  - `Config.AllowlistMode` — `'suppress'` (drop, logged at DEBUG, counted) or `'downgrade'` (keep as LOW).
+- **`dei_allowlist` command** — prints trusted resources, prefixes, explicit rules, and the session suppression count. `dei_status` now shows trust/suppression counters too.
+- Suppression counters surfaced in the full-scan summary and at DEBUG, so nothing is hidden silently.
+
+### Fixed
+- **RCE-proximity false positives** — the split-line `PerformHttpRequest` + `load()` check now uses Lua frontier guards (`%f[%w_]load`), so `download()`, `upload()`, `reload()`, `preload()` no longer match while real `load(`/`loadstring(`/`assert(load(` still do.
+- **Sensitive-convar read noise** — `Monitor.ScanConvarAccess` no longer alerts on trusted/known-good resources reading `mysql_connection_string`/`steam_webApiKey` (legitimate config access); `rcon_password`/`sv_licenseKey` reads still alert for everyone.
+
+### Guarantee
+Trust never blinds hard IOCs: malware domains/IPs, known-bad hashes, `helpCode`/`c:c`/`a:a`/`JohnsUrUncle`/`miauss`/`ggWP`/`X-TxAdmin-Token` markers, `txData/admins.json`, `os.execute`, the RCE-proximity backdoor, and the known-hex signatures fire even inside a trusted resource. When a watched txAdmin file actually changes, the allowlist is bypassed entirely for that re-scan.
+
 ## [1.1.0] — 2026-06-21
 
 Threat-intel refresh aligned with the `fivem-security-audit` static skill (2025-2026 data).
