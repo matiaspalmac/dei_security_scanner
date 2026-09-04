@@ -2,6 +2,13 @@ Monitor = {}
 
 local RESOURCE_NAME = GetCurrentResourceName()
 
+-- Convar names are interpolated into Lua patterns below. Escape every magic
+-- character so a future entry with '-' or '.' cannot silently change meaning
+-- (a pattern that matches nothing is a detection that never fires).
+local function escapePattern(s)
+    return (s:gsub('[%^%$%(%)%%%.%[%]%*%+%-%?]', '%%%1'))
+end
+
 -------------------------------------------------------------------------------
 -- ConVar protection check
 -- Verifies sensitive convars use `set` not `setr`
@@ -36,8 +43,9 @@ function Monitor.CheckConvars()
 
             if manifest then
                 for _, convar in ipairs(Config.SensitiveConvars) do
-                    -- Check for setr in manifest or config files
-                    if manifest:find('setr%s+' .. convar) then
+                    -- Escape the convar: it is interpolated into a Lua pattern, and a
+                    -- future entry containing '-' or '.' would silently change meaning.
+                    if manifest:find('setr%s+' .. escapePattern(convar)) then
                         issues[#issues + 1] = {
                             severity = 'CRITICAL',
                             resource = resName,
@@ -56,7 +64,7 @@ function Monitor.CheckConvars()
                 local content = LoadResourceFile(resName, cfgFile)
                 if content then
                     for _, convar in ipairs(Config.SensitiveConvars) do
-                        if content:find('setr%s+' .. convar) then
+                        if content:find('setr%s+' .. escapePattern(convar)) then
                             issues[#issues + 1] = {
                                 severity = 'CRITICAL',
                                 resource = resName,
@@ -75,7 +83,13 @@ function Monitor.CheckConvars()
     end
 
     if #issues == 0 then
-        Alerts.Info('ConVar check passed — no exposed sensitive convars found')
+        -- Deliberately NOT "passed". LoadResourceFile is resource-relative, so the
+        -- real server.cfg — where a `setr mysql_connection_string` actually lives —
+        -- is unreadable from a resource. Reporting a pass here would be a false
+        -- assurance about the one file that matters most.
+        Alerts.Info('ConVar check: no `setr` of a sensitive convar found in any RESOURCE file.')
+        Alerts.Info('  NOTE: the server\'s own server.cfg cannot be read from a resource and was NOT checked.')
+        Alerts.Info('  Verify it by hand: every secret must use `set`, never `setr` (setr replicates to clients).')
     end
 
     return issues
@@ -104,7 +118,7 @@ function Monitor.ScanConvarAccess()
                             if content then
                                 local trusted = Scanner.IsTrusted(resName)
                                 for _, convar in ipairs(Config.SensitiveConvars) do
-                                    local pattern = "GetConvar%s*%(%s*['\"]" .. convar:gsub('_', '%%_') .. "['\"]"
+                                    local pattern = "GetConvar%s*%(%s*['\"]" .. escapePattern(convar) .. "['\"]"
                                     if content:find(pattern) then
                                         -- rcon_password / sv_licenseKey reads are always alerted (high-value
                                         -- secrets). For trusted/known-good resources, the routine

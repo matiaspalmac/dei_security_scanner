@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.3.1] — 2026-09-04
+
+Audited the scanner with the same checks it ships to everyone else. Six defects, one of them
+introduced by the v1.3.0 intel sync itself.
+
+### Fixed — silent failure modes
+- **State-bag protection used an undocumented filter value.** `AddStateBagChangeHandler('', '', …)`
+  passed empty strings where the documented "no filter" value is `nil`. The failure mode is silent:
+  a handler that never fires is indistinguishable from a server with no state-bag abuse. Now `nil`.
+- **State-bag protection could kick players for the server's own writes.** The handler acted on
+  value size without checking `replicated`, but `GetPlayerFromStateBagName` identifies the bag's
+  *owner*, not who wrote it. A legitimate large server-side write to `Player(src).state` (inventory
+  or character sync) would have dropped that player. Now ignores server-originated changes.
+- **`Fingerprint changed` alert would have errored.** v1.3.0's fingerprint change made the value a
+  string while the alert still formatted it with `%u` — a crash in the critical-watch path, which is
+  the single highest-signal detection the scanner has.
+
+### Fixed — false assurance
+- **The convar check reported "passed" for a file it structurally cannot read.** `LoadResourceFile`
+  is resource-relative, so the server's own `server.cfg` — where a `setr mysql_connection_string`
+  actually lives — is unreachable from a resource. It now reports exactly what it checked and states
+  plainly that server.cfg was not checked and must be verified by hand.
+- **Wildcard script includes get no integrity baseline.** A glob cannot be enumerated from Lua, so
+  those files were silently absent from the baseline — and a wildcard include is precisely how an
+  injected script gets loaded. The scanner now warns per-resource instead of leaving it looking
+  covered.
+
+### Fixed — availability
+- **Scan cost was unbounded, and v1.3.0 made it worse.** `ScanFileContent` applies every pattern plus
+  an entropy calculation per line with no yields, and a minified bundle is routinely a single line of
+  several hundred KB. Adding `json` scanning in v1.3.0 brought `package-lock.json` into scope, which
+  is commonly larger still. On one server thread, that is a hitch caused by the tool meant to protect
+  the server. Added `Config.MaxScanFileBytes` (1 MB, larger files reported as **UNSCANNED**, never as
+  clean), `Config.MaxScanLineBytes` (8 KB of any single line is matched), and periodic yielding on
+  background scans. The `onResourceStarting` path deliberately does **not** yield — `CancelEvent()`
+  must run in the same tick or the resource starts anyway.
+
+### Hardened
+- Integrity fingerprint is now `length:djb2` rather than djb2 alone. djb2 is a 32-bit non-crypto hash
+  and the algorithm is public, so a modified file could be padded to preserve the digest; requiring
+  the byte length to match as well removes the trivial padding attack. This is tamper evidence, not
+  tamper proof, and is now documented as such.
+- Convar names are escaped before being interpolated into Lua patterns. Current entries contain no
+  magic characters, but a future one with `-` or `.` would have silently matched nothing.
+- **The scanner no longer uses a wildcard in its own `shared_scripts`.** It warns about executable
+  wildcard includes in other resources; it does not get to use one itself.
+- Version fallback no longer hardcodes a stale version string.
+
 ## [1.3.0] — 2026-09-04
 
 Intel sync with `fivem-security-audit` v1.2.0, plus a CI check that would have caught a whole

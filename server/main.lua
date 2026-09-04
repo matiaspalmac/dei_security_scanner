@@ -1,5 +1,5 @@
 local RESOURCE_NAME = GetCurrentResourceName()
-local VERSION = GetResourceMetadata(RESOURCE_NAME, 'version', 0) or '1.2.0'
+local VERSION = GetResourceMetadata(RESOURCE_NAME, 'version', 0) or 'unknown'
 
 -------------------------------------------------------------------------------
 -- Startup banner

@@ -687,6 +687,21 @@ Config.HexSignatures = {
 -- Shannon entropy threshold
 -- Lines with entropy above this are flagged as potentially obfuscated
 -------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
+-- Scan cost limits.
+--
+-- The server runs ONE thread. ScanFileContent applies every pattern (plus an
+-- entropy calculation) per line, so a single minified bundle — routinely one
+-- line of several hundred KB — can hold the thread long enough to hitch the
+-- server. A security tool that freezes the server it protects is a denial of
+-- service with extra steps. These caps bound the worst case.
+--
+-- Anything skipped is reported as UNSCANNED, never as clean.
+-------------------------------------------------------------------------------
+Config.MaxScanFileBytes = 1048576           -- 1 MB: skip larger files, report them as unscanned
+Config.MaxScanLineBytes = 8192              -- only the first 8 KB of a line is pattern-matched
+Config.ScanYieldEveryLines = 2000           -- yield to the scheduler every N lines (background scans only)
+
 Config.EntropyThreshold = 6.0
 Config.EntropyMinLineLength = 80            -- Minimum line length to check entropy
 

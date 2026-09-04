@@ -5,8 +5,16 @@ local fileHashes = {}     -- [resource][file] = hash
 local fileSnapshots = {}  -- [resource] = { files = {name=true}, timestamp = os.time() }
 
 -------------------------------------------------------------------------------
--- Simple hash function (djb2)
--- We can't use crypto libs, but djb2 is sufficient for change detection
+-- Change fingerprint.
+--
+-- There is no crypto library available here, and djb2 is a 32-bit non-crypto
+-- hash: an adversary who knows the algorithm (it is open source) can pad a
+-- modified file to preserve the digest. Pairing the hash with the exact byte
+-- length forces any collision to ALSO match the original size, which removes
+-- the trivial padding attack.
+--
+-- This is tamper *evidence*, not tamper proof. Treat it as detection, not as a
+-- cryptographic guarantee.
 -------------------------------------------------------------------------------
 local function djb2Hash(str)
     if not str then return 0 end
@@ -17,20 +25,36 @@ local function djb2Hash(str)
     return hash
 end
 
+-- Fingerprint = "<length>:<djb2>"
+local function fingerprint(content)
+    if not content then return '0:0' end
+    return ('%d:%d'):format(#content, djb2Hash(content))
+end
+
 -------------------------------------------------------------------------------
 -- Get all declared files for a resource from metadata
 -------------------------------------------------------------------------------
+---@return string[] files, boolean hasWildcard
 local function getResourceFiles(resName)
     local files = {}
     local metaKeys = { 'server_script', 'client_script', 'shared_script', 'file' }
+    local hasWildcard = false
 
     for _, key in ipairs(metaKeys) do
         local count = GetNumResourceMetadata(resName, key)
         if count and count > 0 then
             for i = 0, count - 1 do
                 local f = GetResourceMetadata(resName, key, i)
-                if f and f ~= '' and not f:find('%*') then
-                    files[#files + 1] = f
+                if f and f ~= '' then
+                    -- A glob cannot be enumerated from Lua: LoadResourceFile needs an
+                    -- exact path and there is no directory-listing native. Those files
+                    -- therefore get NO integrity baseline — which matters, because a
+                    -- wildcard include is exactly how an injected script gets loaded.
+                    if f:find('%*') then
+                        hasWildcard = true
+                    else
+                        files[#files + 1] = f
+                    end
                 end
             end
         end
@@ -40,7 +64,7 @@ local function getResourceFiles(resName)
     files[#files + 1] = 'fxmanifest.lua'
     files[#files + 1] = '__resource.lua'
 
-    return files
+    return files, hasWildcard
 end
 
 -------------------------------------------------------------------------------
@@ -54,13 +78,13 @@ function Integrity.SnapshotResource(resName)
 
     fileHashes[resName] = fileHashes[resName] or {}
 
-    local files = getResourceFiles(resName)
-    local snapshot = { files = {}, timestamp = os.time() }
+    local files, hasWildcard = getResourceFiles(resName)
+    local snapshot = { files = {}, timestamp = os.time(), wildcard = hasWildcard }
 
     for _, file in ipairs(files) do
         local content = LoadResourceFile(resName, file)
         if content then
-            local hash = djb2Hash(content)
+            local hash = fingerprint(content)
             fileHashes[resName][file] = hash
             snapshot.files[file] = true
         end
@@ -68,6 +92,13 @@ function Integrity.SnapshotResource(resName)
 
     fileSnapshots[resName] = snapshot
     Alerts.Debug(('Snapshot taken for %s: %d files'):format(resName, #files))
+
+    -- Surface the blind spot rather than leaving the resource looking covered.
+    if hasWildcard and not Scanner.IsTrusted(resName) then
+        Alerts.Warn(('%s uses a wildcard script include — those files have NO integrity baseline. '
+            .. 'An injected script there will not be detected by integrity checks; prefer explicit file lists.')
+            :format(resName))
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -104,7 +135,7 @@ function Integrity.SnapshotCritical()
         local content = LoadResourceFile(entry.resource, entry.file)
         if content then
             fileHashes[entry.resource] = fileHashes[entry.resource] or {}
-            fileHashes[entry.resource][entry.file] = djb2Hash(content)
+            fileHashes[entry.resource][entry.file] = fingerprint(content)
             Alerts.Debug(('Critical watch baseline: %s/%s'):format(entry.resource, entry.file))
         end
     end
@@ -120,7 +151,7 @@ function Integrity.VerifyCritical()
     for _, entry in ipairs(Config.CriticalWatchFiles) do
         local content = LoadResourceFile(entry.resource, entry.file)
         if content then
-            local currentHash = djb2Hash(content)
+            local currentHash = fingerprint(content)
             local baseline = fileHashes[entry.resource] and fileHashes[entry.resource][entry.file]
 
             if baseline == nil then
@@ -133,7 +164,7 @@ function Integrity.VerifyCritical()
                     resource = entry.resource,
                     file = entry.file,
                     description = 'Critical txAdmin file modified at runtime — likely supply-chain injection (Blum/Warden)',
-                    content = ('Hash changed: %u -> %u'):format(baseline, currentHash),
+                    content = ('Fingerprint changed (len:hash): %s -> %s'):format(tostring(baseline), tostring(currentHash)),
                 }
 
                 -- Scan the modified content for the specific markers. A watched
@@ -168,14 +199,14 @@ function Integrity.VerifyResource(resName)
     for file, originalHash in pairs(fileHashes[resName]) do
         local currentContent = LoadResourceFile(resName, file)
         if currentContent then
-            local currentHash = djb2Hash(currentContent)
+            local currentHash = fingerprint(currentContent)
             if currentHash ~= originalHash then
                 findings[#findings + 1] = {
                     severity = 'HIGH',
                     resource = resName,
                     file = file,
                     description = 'File modified since last snapshot — possible runtime injection',
-                    content = ('Hash changed: %u -> %u'):format(originalHash, currentHash),
+                    content = ('Fingerprint changed (len:hash): %s -> %s'):format(tostring(originalHash), tostring(currentHash)),
                 }
 
                 -- Re-scan the modified file for malware
@@ -226,7 +257,7 @@ function Integrity.VerifyResource(resName)
                     end
 
                     -- Add to tracking
-                    fileHashes[resName][file] = djb2Hash(content)
+                    fileHashes[resName][file] = fingerprint(content)
                     snapshot.files[file] = true
                 end
             end
