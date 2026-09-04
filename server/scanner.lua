@@ -378,15 +378,44 @@ function Scanner.ScanFileContent(content, resource, file, opts)
 
     if not content or content == '' then return findings end
 
+    opts = opts or {}
+
+    -- Cost guard. One server thread: an oversized file would hold it for the
+    -- duration of ~166 patterns per line plus entropy. Report, do not silently
+    -- pass — an unscanned file is not a clean file.
+    local maxBytes = Config.MaxScanFileBytes or 1048576
+    if #content > maxBytes then
+        findings[#findings + 1] = {
+            severity = 'LOW',
+            resource = resource,
+            file = file,
+            line = 0,
+            description = ('UNSCANNED — file is %d bytes (limit %d). Review it manually; it was NOT cleared.')
+                :format(#content, maxBytes),
+        }
+        return findings
+    end
+
     -- Full-file checks
     checkKnownHash(content, resource, file, findings)
     checkRceProximity(content, resource, file, findings)
     checkWebhookExfiltration(content, resource, file, findings)
 
+    -- Yielding is only safe on background scans. The onResourceStarting path
+    -- must stay synchronous or CancelEvent() no longer blocks the start.
+    local yieldEvery = opts.yield and (Config.ScanYieldEveryLines or 2000) or nil
+    local maxLine = Config.MaxScanLineBytes or 8192
+
     -- Per-line scanning
     local lineNum = 0
-    for line in content:gmatch('[^\r\n]+') do
+    for rawLine in content:gmatch('[^\r\n]+') do
         lineNum = lineNum + 1
+
+        if yieldEvery and lineNum % yieldEvery == 0 then Wait(0) end
+
+        -- A minified bundle is often a single enormous line. Bound the work per
+        -- line; the head carries the loader/IOC in practice.
+        local line = #rawLine > maxLine and rawLine:sub(1, maxLine) or rawLine
 
         -- Skip comments
         local trimmed = line:match('^%s*(.-)%s*$') or ''
@@ -486,7 +515,11 @@ end
 -------------------------------------------------------------------------------
 -- Scan a single resource
 -------------------------------------------------------------------------------
-function Scanner.ScanResource(resName)
+---@param resName string
+---@param opts table|nil  { yield = true } — only for background scans. The
+---       onResourceStarting path must NOT yield: CancelEvent() has to run in the
+---       same tick as the handler or the resource starts anyway.
+function Scanner.ScanResource(resName, opts)
     if Config.WhitelistedResources[resName] then
         return {}
     end
@@ -507,7 +540,7 @@ function Scanner.ScanResource(resName)
     for _, f in ipairs(extraFiles) do
         local content = tryReadFile(resName, f)
         if content then
-            local findings = Scanner.ScanFileContent(content, resName, f)
+            local findings = Scanner.ScanFileContent(content, resName, f, opts)
             for _, finding in ipairs(findings) do
                 allFindings[#allFindings + 1] = finding
             end
@@ -533,7 +566,7 @@ function Scanner.ScanResource(resName)
             if ext and Config.ScannableExtensions[ext] then
                 local content = tryReadFile(resName, f)
                 if content then
-                    local findings = Scanner.ScanFileContent(content, resName, f)
+                    local findings = Scanner.ScanFileContent(content, resName, f, opts)
                     for _, finding in ipairs(findings) do
                         allFindings[#allFindings + 1] = finding
                     end
@@ -550,7 +583,7 @@ function Scanner.ScanResource(resName)
             if ext and Config.ScannableExtensions[ext] then
                 local content = tryReadFile(resName, script.file)
                 if content then
-                    local findings = Scanner.ScanFileContent(content, resName, script.file)
+                    local findings = Scanner.ScanFileContent(content, resName, script.file, opts)
                     for _, finding in ipairs(findings) do
                         allFindings[#allFindings + 1] = finding
                     end
@@ -567,7 +600,7 @@ function Scanner.ScanResource(resName)
             for _, f in ipairs(commonFiles) do
                 local content = tryReadFile(resName, f)
                 if content then
-                    local findings = Scanner.ScanFileContent(content, resName, f)
+                    local findings = Scanner.ScanFileContent(content, resName, f, opts)
                     for _, finding in ipairs(findings) do
                         allFindings[#allFindings + 1] = finding
                     end
@@ -603,7 +636,8 @@ function Scanner.FullScan()
     for i = 0, numResources - 1 do
         local resName = GetResourceByFindIndex(i)
         if resName then
-            local findings = Scanner.ScanResource(resName)
+            -- Background scan: safe to yield inside large files.
+            local findings = Scanner.ScanResource(resName, { yield = true })
             if #findings > 0 then
                 for _, finding in ipairs(findings) do
                     allFindings[#allFindings + 1] = finding
