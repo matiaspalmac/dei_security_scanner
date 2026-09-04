@@ -28,8 +28,9 @@ Config.WhitelistedResources = {
 -- (hash diff) only, avoiding false positives on txAdmin's legitimate bundle.
 -------------------------------------------------------------------------------
 Config.CriticalWatchFiles = {
-    { resource = 'monitor', file = 'resource/sv_main.lua' },       -- Blum cloaking target
-    { resource = 'monitor', file = 'resource/sv_resources.lua' },  -- Blum RCE backdoor target
+    { resource = 'monitor', file = 'resource/sv_main.lua' },        -- Blum cloaking (RESOURCE_EXCLUDE)
+    { resource = 'monitor', file = 'resource/sv_resources.lua' },   -- Blum server-side RCE (onServerResourceFail)
+    { resource = 'monitor', file = 'resource/cl_playerlist.lua' },  -- Blum client-side RCE (helpEmptyCode)
 }
 
 -------------------------------------------------------------------------------
@@ -115,6 +116,8 @@ Config.ContextSensitivePatterns = {
     'decompressFromUTF16',
     'High Shannon entropy',
     'Long hex%-encoded string',             -- generic; known hex signatures still fire
+    'possible Blum/Warden panel key',       -- generic JJ heuristic; literal keys stay CRITICAL
+    'npm install script',                   -- legitimate build tooling uses these
 }
 
 -------------------------------------------------------------------------------
@@ -128,6 +131,7 @@ Config.ScannableExtensions = {
     ['ts'] = true,
     ['html'] = true,    -- NUI call-home / iframe / WebSocket C2
     ['htm'] = true,
+    ['json'] = true,    -- package.json install scripts / dependency URLs (locales are inert here)
 }
 
 -------------------------------------------------------------------------------
@@ -442,6 +446,78 @@ Config.MalwarePatterns = {
         severity = 'HIGH',
     },
     {
+        pattern = 'installed_notices',
+        description = 'installed_notices — Blum/Warden obfuscation artifact',
+        severity = 'HIGH',
+    },
+    -- npm supply chain. A resource with a React/Vite NUI ships a package.json, and
+    -- install-time scripts are the most abused npm vector. Context-sensitive: real
+    -- build tooling uses these legitimately, so trusted resources suppress it.
+    {
+        pattern = '"preinstall"%s*:',
+        description = 'npm install script (preinstall) — runs code at dependency install time',
+        severity = 'MEDIUM',
+    },
+    {
+        pattern = '"postinstall"%s*:',
+        description = 'npm install script (postinstall) — runs code at dependency install time',
+        severity = 'MEDIUM',
+    },
+    -- A dependency pulled from outside the registry bypasses every registry control.
+    {
+        pattern = '"[%w@/%-%.]+"%s*:%s*"git%+?[%w%+]*://',
+        description = 'npm dependency from a git URL — bypasses registry controls',
+        severity = 'HIGH',
+    },
+    {
+        pattern = '"[%w@/%-%.]+"%s*:%s*"https?://[^"]+%.tgz"',
+        description = 'npm dependency from a tarball URL — bypasses registry controls',
+        severity = 'HIGH',
+    },
+    -- Blum/Warden panel API keys. The operator issues per-customer keys with a JJ
+    -- suffix; the largest (zXeAHJJ) was tied to ~2,765 infected servers. Listed
+    -- literally — an exact key match has no legitimate explanation.
+    {
+        pattern = 'zXeAHJJ',
+        description = 'Blum/Warden panel API key (zXeAHJJ — largest known customer)',
+        severity = 'CRITICAL',
+    },
+    { pattern = 'nullJJ',   description = 'Blum/Warden panel API key (nullJJ)',   severity = 'CRITICAL' },
+    { pattern = 'qwertyJJ', description = 'Blum/Warden panel API key (qwertyJJ)', severity = 'CRITICAL' },
+    { pattern = 'bertJJ',   description = 'Blum/Warden panel API key (bertJJ)',   severity = 'CRITICAL' },
+    { pattern = 'miaussJJ', description = 'Blum/Warden panel API key (miaussJJ)', severity = 'CRITICAL' },
+    -- Generic form for unseen key variants. Heuristic, so it is context-sensitive:
+    -- a quoted 3+ char token ending in JJ. Suppressed in trusted resources.
+    {
+        pattern = '["\']%w%w%w+JJ["\']',
+        description = 'JJ-suffixed key literal — possible Blum/Warden panel key',
+        severity = 'HIGH',
+    },
+    -- Socket.IO command channel used to drive an infected server. Only the
+    -- unambiguous name is flagged: 'registerServer' and 'getServerPlayers' also
+    -- occur in legitimate playerlist/registration code, so they are NOT listed.
+    {
+        pattern = '["\']getPayloads["\']',
+        description = "Socket.IO event 'getPayloads' — Blum/Warden payload fetch",
+        severity = 'HIGH',
+    },
+    -- Attacker payment addresses, seen embedded in panel bundles.
+    {
+        pattern = 'bc1q2wd7y6cp5dukcj3krs8rgpysa9ere0rdre7hhj',
+        description = 'Blum/Warden operator BTC wallet',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'LSxKJm6SpdExCACUcFTUADcvZgea65AaWo',
+        description = 'Blum/Warden operator LTC wallet',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'vDWomGGtBctKqtTkRm6maXc7KJrvtmc2x8WXEzbuzkz',
+        description = 'Blum/Warden operator SOL wallet',
+        severity = 'CRITICAL',
+    },
+    {
         pattern = 'decompressFromUTF16',
         description = 'decompressFromUTF16 (LZString) — JScrambler payload deobfuscation',
         severity = 'HIGH',
@@ -617,11 +693,22 @@ Config.EntropyMinLineLength = 80            -- Minimum line length to check entr
 -------------------------------------------------------------------------------
 -- Sensitive convars that should use `set` not `setr`
 -------------------------------------------------------------------------------
+-- A `setr` here replicates the value to every client, readable from the F8 console.
+-- Treat any hit as an ALREADY-LEAKED credential: rotating it is the fix, not editing the line.
 Config.SensitiveConvars = {
     'sv_licenseKey',
     'rcon_password',
     'mysql_connection_string',
     'steam_webApiKey',
+    -- Widely-copied setup guides tell people to use `setr` for these. They are wrong.
+    'discord_token',
+    'discord_bot_token',
+    'bot_token',
+    'whitelist_token',
+    'webhook',
+    'api_key',
+    'apikey',
+    'secret',
 }
 
 -------------------------------------------------------------------------------

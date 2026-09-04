@@ -19,3 +19,7 @@ jobs:
             fi
           done < <(find . -type f -name '*.lua')
           exit $status
+
+      - name: Validate detection patterns
+        shell: bash
+        run: lua .github/pattern-check.lua
