@@ -78,23 +78,44 @@ for pattern, label in pairs(Config.HexSignatures or {}) do
     check(('HexSignatures (%s)'):format(label), pattern)
 end
 
--- Domains and IPs are plain substrings, but a stray Lua magic character in one
--- would silently change its meaning wherever it is used as a pattern.
-for _, list in ipairs({ Config.MaliciousDomains, Config.MaliciousIPs }) do
-    for _, value in ipairs(list or {}) do
+-- Domains and IPs are matched with find(needle, 1, true) — a plain substring
+-- search — so Lua magic characters in them are harmless. What is NOT harmless:
+-- scanner.lua lowercases the line before matching domains, so any entry
+-- carrying an uppercase character can never match anything. Duplicates and
+-- blanks are silent dead weight in a list that is scanned per line, per file.
+local listIssues = 0
+
+local function checkLiteralList(name, list, mustBeLowercase)
+    local seen = {}
+    for i, value in ipairs(list or {}) do
         count = count + 1
-        if value:find('[%%%[%]%(%)%+%-%*%?%^%$]') and not value:find('%%') then
-            io.stderr:write(('UNESCAPED MAGIC  %s (used as a literal, contains pattern chars)\n')
-                :format(value))
+        if type(value) ~= 'string' or value == '' then
+            io.stderr:write(('EMPTY ENTRY      %s[%d]\n'):format(name, i))
+            listIssues = listIssues + 1
+        else
+            if mustBeLowercase and value ~= value:lower() then
+                io.stderr:write(('UNREACHABLE      %s[%d] %q has uppercase; matching is done against a lowercased line so it can never fire\n')
+                    :format(name, i, value))
+                listIssues = listIssues + 1
+            end
+            if seen[value] then
+                io.stderr:write(('DUPLICATE        %s[%d] %q\n'):format(name, i, value))
+                listIssues = listIssues + 1
+            end
+            seen[value] = true
         end
     end
 end
 
-print(('checked %d patterns'):format(count))
+checkLiteralList('MaliciousDomains', Config.MaliciousDomains, true)
+checkLiteralList('MaliciousIPs', Config.MaliciousIPs, false)
 
-if invalid > 0 or falsePositives > 0 then
-    io.stderr:write(('\n%d invalid, %d false positives\n'):format(invalid, falsePositives))
+print(('checked %d patterns and literals'):format(count))
+
+if invalid > 0 or falsePositives > 0 or listIssues > 0 then
+    io.stderr:write(('\n%d invalid, %d false positives, %d list issues\n')
+        :format(invalid, falsePositives, listIssues))
     os.exit(1)
 end
 
-print('all patterns compile and none fire on the benign corpus')
+print('all patterns compile, none fire on the benign corpus, all literals reachable')
