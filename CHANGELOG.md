@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.3.0] — 2026-09-04
+
+Intel sync with `fivem-security-audit` v1.2.0, plus a CI check that would have caught a whole
+class of silent detection failures.
+
+### Fixed
+- **The third txAdmin injection point was not being watched.** The Blum/Warden family injects into
+  `monitor/resource/cl_playerlist.lua` (`helpEmptyCode`, client-side RCE) as well as `sv_main.lua`
+  (cloaking) and `sv_resources.lua` (server-side RCE). Only the latter two were in
+  `Config.CriticalWatchFiles`.
+
+### Added — detection
+- Blum/Warden markers from the March 2026 C2 analysis: `installed_notices`, the known JJ-suffixed
+  panel API keys as literals (`zXeAHJJ` alone was tied to ~2,765 infected servers), the
+  `getPayloads` Socket.IO command, and the operator BTC/LTC/SOL wallet addresses.
+- **npm supply chain.** `package.json` is now scanned (`json` extension added): `preinstall` /
+  `postinstall` scripts, and dependencies pulled from git or tarball URLs, which bypass registry
+  controls entirely. Install scripts are context-sensitive — real build tooling uses them.
+- `Config.SensitiveConvars` extended to Discord bot tokens, whitelist tokens, webhooks, api keys
+  and secrets. Widely-copied setup guides tell people to declare these with `setr`, which
+  replicates the value to every client and makes it readable from the F8 console. A hit means the
+  credential is already leaked and must be **rotated**, not merely re-declared.
+
+### Deliberately not added
+`registerServer` and `getServerPlayers` are part of the panel's Socket.IO command channel, but both
+occur in legitimate playerlist and registration code. An IOC that fires on ordinary resources trains
+the operator to ignore the scanner, which costs more than the detection is worth. The generic
+JJ-suffix heuristic is context-sensitive for the same reason; the literal keys stay CRITICAL.
+
+### Added — CI
+- `.github/pattern-check.lua`, wired into the lint workflow. Lua patterns are compiled lazily, so a
+  malformed one would previously have surfaced at runtime — inside a security scanner, on a live
+  server, mid-scan. The check now validates that every pattern compiles, that none of them fire
+  against a corpus of deliberately benign resource code, and that every IOC literal is actually
+  reachable (domains are matched against a lowercased line, so an uppercase entry could never fire).
+  166 patterns and literals covered.
+
 ## [1.2.0] — 2026-06-26
 
 False-positive reduction without lowering real detection. Live runs were flagging legitimate code as CRITICAL/HIGH (e.g. `dei_multichar`/`oxmysql` reading `mysql_connection_string`, `mapmanager`'s `Start/StopResource`, `sessionmanager`'s own `host_lock.lua`).
