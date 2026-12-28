@@ -3,11 +3,10 @@ Config = {}
 -------------------------------------------------------------------------------
 -- General
 -------------------------------------------------------------------------------
-Config.Debug = false                        -- Print verbose debug logs
 Config.ScanOnStart = true                   -- Full scan when scanner resource starts
 Config.ScanOnResourceStart = true           -- Scan each resource as it starts
 Config.BlockMaliciousResources = true       -- CancelEvent() on onResourceStarting if malware found
-Config.PeriodicScanInterval = 300           -- Seconds between periodic full scans (0 = disabled)
+Config.PeriodicScanInterval = 3600          -- Seconds between periodic full scans (0 = disabled). Changed files are re-scanned by the integrity check, not here
 Config.IntegrityCheckInterval = 60          -- Seconds between integrity checks (0 = disabled)
 
 -------------------------------------------------------------------------------
@@ -16,21 +15,24 @@ Config.IntegrityCheckInterval = 60          -- Seconds between integrity checks 
 Config.WhitelistedResources = {
     ['dei_security_scanner'] = true,
     ['monitor'] = true,                     -- txAdmin monitor
-    ['yarn'] = true,
-    ['webpack'] = true,
-    ['[system]'] = true,
 }
 
 -------------------------------------------------------------------------------
--- Critical files to integrity-watch even if their resource is whitelisted.
--- The Blum/Warden family injects into txAdmin's monitor resource, which is
--- whitelisted from normal scanning. We watch these specific files for CHANGE
--- (hash diff) only, avoiding false positives on txAdmin's legitimate bundle.
+-- txAdmin's monitor resource is whitelisted from normal scanning because its own
+-- code trips the heuristics. The Blum/Warden family injects there, so everything
+-- under this directory is watched separately: any change or new file at runtime
+-- is CRITICAL, and so is a marker already present when the scanner starts.
 -------------------------------------------------------------------------------
-Config.CriticalWatchFiles = {
-    { resource = 'monitor', file = 'resource/sv_main.lua' },        -- Blum cloaking (RESOURCE_EXCLUDE)
-    { resource = 'monitor', file = 'resource/sv_resources.lua' },   -- Blum server-side RCE (onServerResourceFail)
-    { resource = 'monitor', file = 'resource/cl_playerlist.lua' },  -- Blum client-side RCE (helpEmptyCode)
+Config.CriticalWatch = { resource = 'monitor', dir = 'resource' }
+
+-- None of these strings exist in txAdmin's source (checked against v8.1.3).
+Config.CriticalWatchMarkers = {
+    'helpEmptyCode',                        -- client-side RCE (cl_playerlist.lua)
+    'onServerResourceFail',                 -- server-side RCE (sv_resources.lua)
+    'RESOURCE_EXCLUDE',                     -- resource cloaking (sv_main.lua)
+    'isExcludedResource',
+    'txadmin:js_create',
+    'JohnsUrUncle',                         -- backdoor admin account
 }
 
 -------------------------------------------------------------------------------
@@ -67,6 +69,8 @@ Config.TrustedResources = {
     ['fivem-map-hipster'] = true,
     ['gameInit'] = true,
     ['runcode'] = true,
+    ['yarn'] = true,                        -- cfx build tooling; Blum also hides under these two names
+    ['webpack'] = true,
     -- Ubiquitous infrastructure that legitimately touches sensitive surfaces
     ['oxmysql'] = true,                     -- reads mysql_connection_string by design
 }
@@ -98,7 +102,6 @@ Config.ContextSensitivePatterns = {
     'StartResource',
     'StopResource',
     'mysql_connection_string',
-    'steam_webApiKey',
     'host_lock',                            -- sessionmanager ships host_lock.lua
     'Reference to sessionmanager',
     'Reference to %[system%]',
@@ -202,14 +205,13 @@ Config.MaliciousIPs = {
     '185.80.128.35',                        -- Blum/Warden resource hosting
     '185.80.128.36',                        -- Blum/Warden staging
     '185.80.130.168',                       -- GFX Panel
-    '13.248.213.45',                        -- AWS fallback (2ns3.net)
 }
 
 -------------------------------------------------------------------------------
 -- Suspicious URL patterns (Lua patterns)
 -------------------------------------------------------------------------------
 Config.SuspiciousURLPatterns = {
-    '/_i/i%?to=',                           -- Cipher Panel URL pattern
+    '/i%?to=',                              -- Cipher Panel URL pattern
     '/api%.php%?key=',                      -- Common RAT panel pattern
     'bit%.ly/',                             -- URL shorteners
     'tinyurl%.com/',
@@ -223,7 +225,7 @@ Config.SuspiciousURLPatterns = {
 Config.MalwarePatterns = {
     -- RCE backdoors
     {
-        pattern = 'PerformHttpRequest.*load%s*%(',
+        pattern = 'PerformHttpRequest.*%f[%w_.:]load%s*%(',
         description = 'PerformHttpRequest + load() — remote code execution backdoor',
         severity = 'CRITICAL',
     },
@@ -268,6 +270,23 @@ Config.MalwarePatterns = {
         pattern = '_G%s*%[%s*["\']ExecuteCommand["\']%s*%]',
         description = '_G["ExecuteCommand"] — bracket notation evasion for command injection',
         severity = 'CRITICAL',
+    },
+
+    {
+        pattern = '%f[%w_]_[GE]N?V?%s*%[%s*["\'][^"\']*["\']%s*%.%.',
+        description = 'Global looked up by a concatenated name — evasion of name-based detection',
+        severity = 'HIGH',
+    },
+
+    {
+        pattern = '%f[%w_]_[GE]N?V?%.load%w*%s*%(',
+        description = '_G.load() — indirect dynamic execution, evades checks for load()',
+        severity = 'HIGH',
+    },
+    {
+        pattern = '=%s*load%s*;?%s*$',
+        description = 'load() assigned to another name — dynamic execution under an alias',
+        severity = 'HIGH',
     },
 
     -- OS-level (no legitimate FiveM use)
@@ -331,8 +350,8 @@ Config.MalwarePatterns = {
     -- File manipulation
     {
         pattern = 'SaveResourceFile%s*%(.*%.lua',
-        description = 'SaveResourceFile writing .lua file — potential code injection',
-        severity = 'CRITICAL',
+        description = 'SaveResourceFile writing a .lua file — potential code injection',
+        severity = 'HIGH',
     },
 
     -- Supply chain indicators
@@ -366,11 +385,6 @@ Config.MalwarePatterns = {
     {
         pattern = "GetConvar%s*%(%s*['\"]mysql_connection_string['\"]",
         description = 'GetConvar("mysql_connection_string") — database credential access',
-        severity = 'HIGH',
-    },
-    {
-        pattern = "GetConvar%s*%(%s*['\"]steam_webApiKey['\"]",
-        description = 'GetConvar("steam_webApiKey") — Steam API key access',
         severity = 'HIGH',
     },
     {
@@ -418,6 +432,16 @@ Config.MalwarePatterns = {
     {
         pattern = 'GlobalState%.ggWP',
         description = 'GlobalState.ggWP — Blum/Warden replicator active beacon',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'miausas',
+        description = 'miausas — Blum dropper mutex / operator handle',
+        severity = 'CRITICAL',
+    },
+    {
+        pattern = 'txadmin:js_create',
+        description = 'txadmin:js_create — Blum/Warden txAdmin backdoor event',
         severity = 'CRITICAL',
     },
     {
@@ -482,6 +506,8 @@ Config.MalwarePatterns = {
         description = 'Blum/Warden panel API key (zXeAHJJ — largest known customer)',
         severity = 'CRITICAL',
     },
+    { pattern = 'devJJ',    description = 'Blum/Warden panel API key (devJJ)',    severity = 'CRITICAL' },
+    { pattern = 'bekJJ',    description = 'Blum/Warden panel API key (bekJJ)',    severity = 'CRITICAL' },
     { pattern = 'nullJJ',   description = 'Blum/Warden panel API key (nullJJ)',   severity = 'CRITICAL' },
     { pattern = 'qwertyJJ', description = 'Blum/Warden panel API key (qwertyJJ)', severity = 'CRITICAL' },
     { pattern = 'bertJJ',   description = 'Blum/Warden panel API key (bertJJ)',   severity = 'CRITICAL' },
@@ -491,6 +517,11 @@ Config.MalwarePatterns = {
     {
         pattern = '["\']%w%w%w+JJ["\']',
         description = 'JJ-suffixed key literal — possible Blum/Warden panel key',
+        severity = 'HIGH',
+    },
+    {
+        pattern = 'https?://[^"\'%s]+/%w%w%w+JJ%f[^%w]',
+        description = 'URL ending in a JJ-suffixed key — possible Blum/Warden panel key',
         severity = 'HIGH',
     },
     -- Socket.IO command channel used to drive an infected server. Only the
@@ -518,13 +549,13 @@ Config.MalwarePatterns = {
         severity = 'CRITICAL',
     },
     {
-        pattern = 'decompressFromUTF16',
-        description = 'decompressFromUTF16 (LZString) — JScrambler payload deobfuscation',
+        pattern = 'runInThisContext',
+        description = 'vm.runInThisContext — server-side JS code execution',
         severity = 'HIGH',
     },
     {
-        pattern = 'fromCharCode.-%^',
-        description = 'String.fromCharCode(a[i]^k) — JS XOR dropper (Blum/Warden)',
+        pattern = 'decompressFromUTF16',
+        description = 'decompressFromUTF16 (LZString) — JScrambler payload deobfuscation',
         severity = 'HIGH',
     },
     {
@@ -599,7 +630,7 @@ Config.MalwarePatterns = {
         severity = 'CRITICAL',
     },
     {
-        pattern = 'Inject%s*%(',
+        pattern = '%f[%w_]Inject%s*%(',
         description = 'Inject() call — common backdoor injection routine',
         severity = 'HIGH',
     },
@@ -638,7 +669,7 @@ Config.MalwarePatterns = {
 
     -- Base64 / XOR obfuscation
     {
-        pattern = 'gsub.*[A-Za-z0-9+/].*load',
+        pattern = 'gsub.*%f[%w_.:]load%s*%(',
         description = 'Possible base64 decode + load — obfuscated code execution',
         severity = 'CRITICAL',
     },
@@ -672,36 +703,57 @@ Config.MalwarePatterns = {
 }
 
 -------------------------------------------------------------------------------
--- Hex-encoded function names to detect
--- Maps hex sequences to the function they represent
+-- Runtime weakening of a security convar. Lua code runs SetConvar as
+-- system.console, so any resource can switch these off after boot.
 -------------------------------------------------------------------------------
-Config.HexSignatures = {
-    ['\\x50\\x65\\x72\\x66\\x6f\\x72\\x6d\\x48\\x74\\x74\\x70\\x52\\x65\\x71\\x75\\x65\\x73\\x74'] = 'PerformHttpRequest',
-    ['\\x6c\\x6f\\x61\\x64\\x73\\x74\\x72\\x69\\x6e\\x67'] = 'loadstring',
-    ['\\x61\\x73\\x73\\x65\\x72\\x74'] = 'assert',
-    ['\\x6c\\x6f\\x61\\x64'] = 'load',
-    ['\\x45\\x78\\x65\\x63\\x75\\x74\\x65\\x43\\x6f\\x6d\\x6d\\x61\\x6e\\x64'] = 'ExecuteCommand',
+for _, convar in ipairs({
+    'sv_scriptHookAllowed', 'sv_entityLockdown', 'sv_stateBagStrictMode', 'sv_pureLevel',
+    'sv_filterRequestControl', 'sv_enforceSteamAuth', 'sv_authMinTrust', 'sv_authMaxVariance',
+    'rateLimiter_', 'rcon_password',
+}) do
+    Config.MalwarePatterns[#Config.MalwarePatterns + 1] = {
+        pattern = 'SetConvar%w*%s*%(%s*["\']' .. convar,
+        description = ('SetConvar on %s — security convar changed at runtime'):format(convar),
+        severity = 'HIGH',
+    }
+end
+
+-------------------------------------------------------------------------------
+-- Function names that are never written escaped ("\x6c\x6f\x61\x64") or built
+-- with string.char() in honest code.
+-------------------------------------------------------------------------------
+Config.EncodedNames = {
+    'PerformHttpRequest', 'ExecuteCommand', 'loadstring', 'load', 'assert', 'GetConvar',
 }
 
 -------------------------------------------------------------------------------
--- Shannon entropy threshold
--- Lines with entropy above this are flagged as potentially obfuscated
+-- File names from the replicator's own dropper table (ImJer/blum-panel IOC set).
+-- Only the distinctive ones: it also uses main.js, index.js and the like.
 -------------------------------------------------------------------------------
+Config.DropperFilenames = {}
+for name in ([[
+    babel_config babel_preset build_cache cache_old env_backup eslint_rc hook_system
+    jest_mock jest_setup latest_utils mock_data patch_update queue_handler runtime_module
+    session_store stable_core sync_worker v1_config v2_settings vite_temp webpack_bundle
+    webpack_chunk
+]]):gmatch('%S+') do
+    Config.DropperFilenames[name .. '.js'] = true
+end
+
 -------------------------------------------------------------------------------
 -- Scan cost limits.
 --
--- The server runs ONE thread. ScanFileContent applies every pattern (plus an
--- entropy calculation) per line, so a single minified bundle — routinely one
--- line of several hundred KB — can hold the thread long enough to hitch the
--- server. A security tool that freezes the server it protects is a denial of
--- service with extra steps. These caps bound the worst case.
---
--- Anything skipped is reported as UNSCANNED, never as clean.
+-- The server runs ONE thread and every pattern runs on every line, so these caps
+-- bound the worst case. Files over the limit still get the known indicators
+-- (domains, IPs, markers, hashes) and are reported as UNSCANNED, never as clean.
 -------------------------------------------------------------------------------
-Config.MaxScanFileBytes = 1048576           -- 1 MB: skip larger files, report them as unscanned
-Config.MaxScanLineBytes = 8192              -- only the first 8 KB of a line is pattern-matched
-Config.ScanYieldEveryLines = 2000           -- yield to the scheduler every N lines (background scans only)
+Config.MaxScanFileBytes = 1048576           -- 1 MB
+Config.MaxScanLineBytes = 8192              -- longer lines are matched in overlapping windows of this size
+Config.ScanSliceMs = 5                      -- background scans yield after this many ms
 
+-------------------------------------------------------------------------------
+-- Shannon entropy: lines above the threshold are flagged as possibly obfuscated
+-------------------------------------------------------------------------------
 Config.EntropyThreshold = 6.0
 Config.EntropyMinLineLength = 80            -- Minimum line length to check entropy
 
@@ -714,7 +766,7 @@ Config.SensitiveConvars = {
     'sv_licenseKey',
     'rcon_password',
     'mysql_connection_string',
-    'steam_webApiKey',
+    'steam_webApiKey',                      -- no effect since 2026-11-04, still a credential
     -- Widely-copied setup guides tell people to use `setr` for these. They are wrong.
     'discord_token',
     'discord_bot_token',
@@ -734,7 +786,7 @@ Config.SensitiveConvars = {
 Config.StateBagProtection = {
     enabled = true,
     maxValueBytes = 16000,                  -- reject/kick on a single value larger than this
-    maxChangesPerSec = 50,                  -- per-source change rate before flood action
+    maxChangesPerSec = 75,                  -- per-player write rate before flood action (FXServer's own sustained limit)
     action = 'kick',                        -- 'kick' (DropPlayer) or 'log' (alert only)
     kickMessage = 'State bag abuse detected',
 }
@@ -747,7 +799,7 @@ Config.Webhook = {
     url = '',                               -- Your Discord webhook URL
     botName = 'Dei Security Scanner',
     avatarUrl = '',                         -- Optional avatar URL
-    alertCooldown = 30,                     -- Seconds between repeated alerts for same finding
+    alertCooldown = 86400,                  -- Seconds before the same finding is alerted again
     colors = {
         CRITICAL = 16711680,                -- Red
         HIGH = 16744448,                    -- Orange
