@@ -4,7 +4,7 @@ game 'gta5'
 
 name 'dei_security_scanner'
 author 'Dei'
-version '1.3.1'
+version '1.4.0'
 description 'Runtime security scanner — backdoor detection, file integrity monitoring, convar protection, and threat alerting for FiveM servers'
 
 -- Explicit file list, no wildcards. A wildcard in an EXECUTABLE script block
