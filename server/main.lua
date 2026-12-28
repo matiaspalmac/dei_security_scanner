@@ -51,7 +51,6 @@ end, true)
 RegisterCommand('dei_convars', function(source)
     if source ~= 0 then return end
     Monitor.CheckConvars()
-    Monitor.ScanConvarAccess()
 end, true)
 
 -- Status
@@ -189,7 +188,6 @@ CreateThread(function()
 
     -- Check convars
     Monitor.CheckConvars()
-    Monitor.ScanConvarAccess()
 
     -- Initial full scan
     if Config.ScanOnStart then
