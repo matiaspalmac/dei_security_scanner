@@ -34,21 +34,10 @@ local function punish(src, severity, bagName, reason)
     end
 end
 
--- nil (not '') is the documented "no filter" value for both keyFilter and
--- bagFilter. An empty string is an undocumented filter value, and the failure
--- mode here is silent: a handler that never fires looks exactly like a server
--- with no state-bag abuse.
-AddStateBagChangeHandler(nil, nil, function(bagName, key, value, _reserved, replicated)
-    if not bagName then return end
-
-    -- Only police client-originated changes. `replicated` is false for a change
-    -- the SERVER made, and the server legitimately writes large values (inventory
-    -- sync, character data) to a player's bag. Without this, a normal server-side
-    -- write to Player(src).state would kick that player.
-    if replicated == false then return end
-
-    -- Resolve the owning player
-    local src = GetPlayerFromStateBagName(bagName)
+-- The 4th argument is the net id of the player who wrote the value and 0 for the
+-- server. `replicated` does not tell them apart: it is true for the server's own
+-- `state:set(key, value, true)` as well, and the bag's owner is not the writer.
+AddStateBagChangeHandler(nil, nil, function(bagName, key, value, src, replicated)
     if not src or src == 0 then return end
 
     -- 1) Oversized single value

@@ -1,5 +1,50 @@
 # Changelog
 
+## [1.4.0] — 2026-12-28
+
+Tested against live FXServer builds (recommended 38435, latest 38790, GTA V Enhanced early access)
+with malicious sample resources, and against 70 legitimate resources for false positives: one CRITICAL
+(the stock `runcode` resource, which reads `rcon_password`).
+
+Known limit: during development the Enhanced server crashed twice shortly after a resource start. It did not
+happen again in later runs and the cause is unknown. Try it on a staging server first if you run Enhanced.
+
+### Fixed: malware that got through
+- **Wildcard script entries were never scanned.** `server_scripts { 'server/*.lua' }` loaded files the
+  scanner did not read. Files are now listed with `io.readdir`, for scanning and for the integrity
+  baseline. Version 1.3.1 said this could not be done from Lua; that was wrong.
+- **Blocking on start did not work on GTA V Enhanced.** A starting resource reports `loaded` there, not
+  `starting`, and the scanner skipped it.
+- `server_scripts 'file.lua'` (plural key, single string) runs on Enhanced and was ignored.
+- Long lines were only matched on their first 8 KB, so code after padding was invisible. The whole line is
+  now read in overlapping windows.
+- Names written with escapes (`\x50\x65...`, `\80\101...`), `_G['lo'..'ad']`, aliased `load`, code pushed
+  off screen with whitespace, block-comment decoys and dotfile scripts in the manifest are now detected.
+- Known domains and IPs are matched on the whole file, comments included.
+- Precompiled Lua bytecode is reported.
+
+### Fixed: wrong or noisy results
+- **State bag protection now identifies the writer.** It uses the handler's `source` argument, where 0 is the
+  server. The `replicated` check added in 1.3.1 did not tell clients and the server apart. The 1.3.1 note about
+  empty filters was also wrong: an empty string and `nil` behave the same.
+- Reported line numbers were off in files with blank lines.
+- One finding per rule and file, instead of one per matching line.
+- `SaveResourceFile` with a `.lua` target is HIGH, not CRITICAL. It would have blocked qbx_core and ox_lib.
+- Repeated Discord summaries are only sent when something changed. Messages cannot mention anyone, and file
+  content cannot forge console lines.
+- Removed an AWS shared address from the IP list and the unused `Config.Debug` option (use `Config.LogLevel`).
+
+### Added
+- The whole `monitor/resource` folder of txAdmin is watched, and its files are checked for infection markers at
+  boot. An already infected txAdmin used to become the trusted baseline.
+- New indicators: `bekJJ` and related keys, `txadmin:js_create`, dropper file names, security convars changed at
+  runtime.
+- `.github/scanner-test.lua`, behaviour tests that run in CI.
+
+### Changed
+- Scans yield by time spent (5 ms slices). Scanning the test set takes about 40% less time while reading more.
+- Periodic scan every hour. Same alert at most once a day.
+
 ## [1.3.1] — 2026-09-04
 
 Audited the scanner with the same checks it ships to everyone else. Six defects, one of them

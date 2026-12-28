@@ -13,7 +13,7 @@ read_globals = {
     'Citizen', 'exports', 'PerformHttpRequest', 'GetCurrentResourceName', 'GetResourceState',
     'GetResourceMetadata', 'GetNumResourceMetadata', 'GetNumResources', 'GetResourceByFindIndex',
     'LoadResourceFile', 'SaveResourceFile', 'GetConvar', 'AddStateBagChangeHandler',
-    'GetPlayerFromStateBagName', 'DropPlayer', 'CancelEvent', 'RegisterCommand',
+    'GetPlayerFromStateBagName', 'GetPlayerIdentifiers', 'DropPlayer', 'CancelEvent', 'RegisterCommand',
     'AddEventHandler', 'RegisterNetEvent', 'TriggerEvent', 'CreateThread', 'Wait',
     'json', 'source', 'GetGameTimer',
 }

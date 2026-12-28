@@ -17,22 +17,6 @@ function Monitor.CheckConvars()
     Alerts.Info('Checking sensitive convar configuration...')
     local issues = {}
 
-    for _, convar in ipairs(Config.SensitiveConvars) do
-        -- GetConvar returns the default if not set
-        -- We can't directly detect set vs setr from Lua,
-        -- but we CAN check if the convar is replicated by trying to read it
-        -- from a client perspective (which we can't do server-side)
-        -- Instead, we scan server.cfg patterns in resources
-        local value = GetConvar(convar, '__NOT_SET__')
-
-        if value ~= '__NOT_SET__' then
-            Alerts.Debug(('Convar %s is set (value hidden for security)'):format(convar))
-        else
-            -- Not a problem — may be set elsewhere or not needed
-            Alerts.Debug(('Convar %s not found'):format(convar))
-        end
-    end
-
     -- Scan all resources for setr usage with sensitive convars
     local numResources = GetNumResources()
     for i = 0, numResources - 1 do
@@ -79,7 +63,7 @@ function Monitor.CheckConvars()
             end
         end
 
-        if i % 30 == 0 then Wait(0) end
+        Scanner.Breathe()
     end
 
     if #issues == 0 then
@@ -93,65 +77,6 @@ function Monitor.CheckConvars()
     end
 
     return issues
-end
-
--------------------------------------------------------------------------------
--- Convar access monitoring
--- Detect resources trying to read sensitive convars
--------------------------------------------------------------------------------
-function Monitor.ScanConvarAccess()
-    local findings = {}
-
-    local numResources = GetNumResources()
-    for i = 0, numResources - 1 do
-        local resName = GetResourceByFindIndex(i)
-        if resName and not Config.WhitelistedResources[resName] then
-            local state = GetResourceState(resName)
-            if state == 'started' then
-                -- Get server scripts and scan them for convar access
-                local numScripts = GetNumResourceMetadata(resName, 'server_script')
-                if numScripts and numScripts > 0 then
-                    for j = 0, numScripts - 1 do
-                        local scriptFile = GetResourceMetadata(resName, 'server_script', j)
-                        if scriptFile and not scriptFile:find('%*') then
-                            local content = LoadResourceFile(resName, scriptFile)
-                            if content then
-                                local trusted = Scanner.IsTrusted(resName)
-                                for _, convar in ipairs(Config.SensitiveConvars) do
-                                    local pattern = "GetConvar%s*%(%s*['\"]" .. escapePattern(convar) .. "['\"]"
-                                    if content:find(pattern) then
-                                        -- rcon_password / sv_licenseKey reads are always alerted (high-value
-                                        -- secrets). For trusted/known-good resources, the routine
-                                        -- mysql_connection_string / steam_webApiKey reads (e.g. oxmysql,
-                                        -- dei_*) are legitimate config access — suppress the noise.
-                                        local highValue = convar == 'rcon_password' or convar == 'sv_licenseKey'
-                                        if trusted and not highValue then
-                                            Alerts.Debug(('Suppressed (allowlist) convar read %s in %s/%s'):format(
-                                                convar, resName, scriptFile))
-                                        else
-                                            local severity = convar == 'rcon_password' and 'CRITICAL' or 'HIGH'
-                                            findings[#findings + 1] = {
-                                                severity = severity,
-                                                resource = resName,
-                                                file = scriptFile,
-                                                description = ('Resource reads sensitive convar: %s'):format(convar),
-                                            }
-                                            Alerts.Threat(severity, resName, scriptFile,
-                                                ('Reads sensitive convar: %s — verify this is legitimate'):format(convar))
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-
-        if i % 30 == 0 then Wait(0) end
-    end
-
-    return findings
 end
 
 -------------------------------------------------------------------------------

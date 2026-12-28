@@ -4,8 +4,8 @@ jobs:
   syntax:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: leafo/gh-actions-lua@v10
+      - uses: actions/checkout@v7
+      - uses: leafo/gh-actions-lua@v13
         with:
           luaVersion: "5.4"
       - name: Check Lua syntax
@@ -23,3 +23,7 @@ jobs:
       - name: Validate detection patterns
         shell: bash
         run: lua .github/pattern-check.lua
+
+      - name: Test scanner behaviour
+        shell: bash
+        run: lua .github/scanner-test.lua

@@ -27,7 +27,7 @@ end
 
 local RESOURCE_NAME = GetCurrentResourceName()
 local PREFIX = '^3[DEI-SECURITY]^0'
-local VERSION = GetResourceMetadata(RESOURCE_NAME, 'version', 0) or '1.2.0'
+local VERSION = GetResourceMetadata(RESOURCE_NAME, 'version', 0) or 'unknown'
 
 -------------------------------------------------------------------------------
 -- Internal logging
@@ -117,6 +117,10 @@ end
 -- Threat alert (console + Discord)
 -------------------------------------------------------------------------------
 function Alerts.Threat(severity, resource, file, description, details)
+    -- File names and excerpts are attacker-controlled: no control bytes in the console.
+    file = file and file:gsub('%c', '?') or nil
+    details = details and details:gsub('%c', ' ') or nil
+
     cleanupCooldowns()
 
     local alertKey = ('%s:%s:%s'):format(resource, file or '', description)
@@ -155,49 +159,53 @@ end
 -------------------------------------------------------------------------------
 -- Discord webhook
 -------------------------------------------------------------------------------
-function Alerts.SendWebhook(severity, resource, file, description, details)
-    local color = Config.Webhook.colors[severity] or Config.Webhook.colors.INFO
+-- Discord rejects the whole message when a field exceeds 1024 characters.
+local function clip(text, max)
+    text = tostring(text):gsub('`', "'")
+    return #text > max and (text:sub(1, max - 3):gsub('[\194-\244]?[\128-\191]*$', '', 1) .. '...') or text
+end
 
-    local fields = {
-        { name = 'Severity', value = severity, inline = true },
-        { name = 'Resource', value = ('`%s`'):format(resource), inline = true },
-    }
-
-    if file then
-        fields[#fields + 1] = { name = 'File', value = ('`%s`'):format(file), inline = true }
-    end
-
-    fields[#fields + 1] = { name = 'Description', value = description, inline = false }
-
-    if details then
-        local truncated = #details > 1000 and details:sub(1, 997) .. '...' or details
-        fields[#fields + 1] = { name = 'Details', value = ('```\n%s\n```'):format(truncated), inline = false }
-    end
-
-    local embed = {
-        title = ('\xF0\x9F\x9B\xA1\xEF\xB8\x8F Security Alert — %s'):format(severity),
-        color = color,
-        fields = fields,
-        timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ'),
-        footer = { text = 'Dei Security Scanner v' .. VERSION },
-    }
-
-    local payload = json.encode({
-        username = Config.Webhook.botName,
-        avatar_url = Config.Webhook.avatarUrl ~= '' and Config.Webhook.avatarUrl or nil,
-        embeds = { embed },
-    })
+local function post(embed)
+    embed.timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ')
+    embed.footer = { text = 'Dei Security Scanner v' .. VERSION }
 
     PerformHttpRequest(Config.Webhook.url, function(status)
         if status ~= 200 and status ~= 204 then
-            Alerts.Debug(('Webhook failed with status %d'):format(status or -1))
+            Alerts.Warn(('Webhook delivery failed with status %s'):format(tostring(status)))
         end
-    end, 'POST', payload, { ['Content-Type'] = 'application/json' })
+    end, 'POST', json.encode({
+        username = Config.Webhook.botName,
+        avatar_url = Config.Webhook.avatarUrl ~= '' and Config.Webhook.avatarUrl or nil,
+        allowed_mentions = { parse = {} },
+        embeds = { embed },
+    }), { ['Content-Type'] = 'application/json' })
+end
+
+function Alerts.SendWebhook(severity, resource, file, description, details)
+    local fields = {
+        { name = 'Severity', value = severity, inline = true },
+        { name = 'Resource', value = ('`%s`'):format(clip(resource, 200)), inline = true },
+    }
+    if file then
+        fields[#fields + 1] = { name = 'File', value = ('`%s`'):format(clip(file, 500)), inline = true }
+    end
+    fields[#fields + 1] = { name = 'Description', value = clip(description, 1000), inline = false }
+    if details then
+        fields[#fields + 1] = { name = 'Details', value = ('```\n%s\n```'):format(clip(details, 1000)), inline = false }
+    end
+
+    post({
+        title = ('\xF0\x9F\x9B\xA1\xEF\xB8\x8F Security Alert — %s'):format(severity),
+        color = Config.Webhook.colors[severity] or Config.Webhook.colors.INFO,
+        fields = fields,
+    })
 end
 
 -------------------------------------------------------------------------------
 -- Scan summary (for full scan results)
 -------------------------------------------------------------------------------
+local lastSummary = nil
+
 function Alerts.ScanSummary(results)
     local counts = { CRITICAL = 0, HIGH = 0, MEDIUM = 0, LOW = 0 }
     for _, finding in ipairs(results) do
@@ -211,7 +219,12 @@ function Alerts.ScanSummary(results)
         PREFIX, total, counts.CRITICAL, counts.HIGH, counts.MEDIUM, counts.LOW
     ))
 
-    if Config.Webhook.enabled and Config.Webhook.url ~= '' and total > 0 then
+    -- A periodic scan that found the same as last time is not worth a message.
+    local signature = table.concat({ counts.CRITICAL, counts.HIGH, counts.MEDIUM, counts.LOW }, ':')
+    local changed = signature ~= lastSummary
+    lastSummary = signature
+
+    if Config.Webhook.enabled and Config.Webhook.url ~= '' and total > 0 and changed then
         local fields = {
             { name = 'CRITICAL', value = tostring(counts.CRITICAL), inline = true },
             { name = 'HIGH', value = tostring(counts.HIGH), inline = true },
@@ -220,12 +233,12 @@ function Alerts.ScanSummary(results)
             { name = 'Total', value = tostring(total), inline = true },
         }
 
-        -- Top 10 findings for the embed
+        -- Three findings always fit in one 1024-character field
         local topFindings = {}
-        for i = 1, math.min(10, #results) do
+        for i = 1, math.min(3, #results) do
             local f = results[i]
             topFindings[#topFindings + 1] = ('**[%s]** `%s` / `%s`\n%s'):format(
-                f.severity, f.resource, f.file or 'N/A', f.description
+                f.severity, clip(f.resource, 60), clip(f.file or 'N/A', 80), clip(f.description, 120)
             )
         end
 
@@ -241,22 +254,10 @@ function Alerts.ScanSummary(results)
             or counts.HIGH > 0 and Config.Webhook.colors.HIGH
             or Config.Webhook.colors.INFO
 
-        local embed = {
+        post({
             title = '\xF0\x9F\x94\x8D Scan Summary',
             color = color,
             fields = fields,
-            timestamp = os.date('!%Y-%m-%dT%H:%M:%SZ'),
-            footer = { text = 'Dei Security Scanner v' .. VERSION },
-        }
-
-        local payload = json.encode({
-            username = Config.Webhook.botName,
-            avatar_url = Config.Webhook.avatarUrl ~= '' and Config.Webhook.avatarUrl or nil,
-            embeds = { embed },
-        })
-
-        PerformHttpRequest(Config.Webhook.url, function() end, 'POST', payload, {
-            ['Content-Type'] = 'application/json',
         })
     end
 

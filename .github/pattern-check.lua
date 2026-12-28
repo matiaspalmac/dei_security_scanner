@@ -73,9 +73,8 @@ for i, pattern in ipairs(Config.ContextSensitivePatterns or {}) do
     check(('ContextSensitivePatterns[%d]'):format(i), pattern)
 end
 
--- Map: [hex string] = label. Keys are the patterns, so ipairs would skip all of them.
-for pattern, label in pairs(Config.HexSignatures or {}) do
-    check(('HexSignatures (%s)'):format(label), pattern)
+for name in pairs(Config.DropperFilenames or {}) do
+    check(('DropperFilenames (%s)'):format(name), name)
 end
 
 -- Domains and IPs are matched with find(needle, 1, true) — a plain substring
